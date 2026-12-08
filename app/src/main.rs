@@ -275,7 +275,8 @@ fn key_before_page(tab: bc::bc_id, key: *const bc::bc_key) -> (bool, &'static st
     if !peeking
         && keystroke == "escape"
         && update_tab_window(tab, |shell, cx| {
-            (shell.zapping(tab) || shell.arranging(tab)) && shell.escape_boost(cx)
+            (shell.zapping(tab) || shell.arranging(tab) || shell.block_picking(tab))
+                && shell.escape_boost(cx)
         })
         .unwrap_or(false)
     {

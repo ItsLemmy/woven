@@ -856,7 +856,7 @@ std::optional<int> MainDelegate::BasicStartupComplete() {
     std::string blink = command_line->GetSwitchValueASCII(switches::kEnableBlinkFeatures);
     blink += blink.empty() ? "" : ",";
     command_line->AppendSwitchASCII(switches::kEnableBlinkFeatures,
-                                    blink + "PasswordReveal,AltClickSplitView");
+                                    blink + "PasswordReveal,AltClickSplitView,WebMCP,DeclarativeWebMCP");
 #if BUILDFLAG(IS_MAC)
     platform::NameKeychainItem();
 #endif

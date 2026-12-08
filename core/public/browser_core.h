@@ -1146,6 +1146,20 @@ typedef struct bc_api {
   void (*profile_reset_zoom)(bc_id profile, const char* host);
   // A tab's zoom in percent, or 0 while it's at its profile's default zoom.
   int (*tab_zoom_percent)(bc_id tab);
+  // The tools the page in |tab| offers agents through WebMCP (document.modelContext), its top
+  // frame's alone, as a JSON array of {name, title, description, input_schema, read_only}: the
+  // page's own words, which may lie. "[]" when |agent| may not act in the tab. Returns its length.
+  size_t (*agent_page_tools)(const char* agent, bc_id tab, char* out, size_t capacity);
+  // Runs the top frame's tool |name| with |input|, a JSON object, as the page's own code. |done|
+  // is called once, on the main thread, with the page's answer, or NULL when it failed; the answer
+  // lasts only for the call. Returns false, and never calls |done|, when |agent| may not act in
+  // the tab or its top frame offers no tool of that name.
+  bool (*agent_use_page_tool)(const char* agent,
+                              bc_id tab,
+                              const char* name,
+                              const char* input,
+                              void (*done)(void* context, const char* answer),
+                              void* context);
 } bc_api;
 
 BC_EXPORT const bc_api* bc_get_api(uint32_t* size);

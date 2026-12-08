@@ -152,10 +152,11 @@ impl Agents {
             maker: account.maker.clone(),
             wire: account.wire,
             endpoint: account.endpoint.clone(),
-            effort: effort.filter(|level| listed.caps.efforts.contains(level)),
+            effort: (effort.filter(|level| listed.caps.efforts.contains(level)))
+                .or_else(|| listed.caps.effort.clone()),
             model: listed,
             instructions,
-            tools: run::tools(&tools::listed(agent, self.your_tabs())),
+            tools: run::tools(&tools::listed(agent, self.shown())),
             history,
             keeps,
         };

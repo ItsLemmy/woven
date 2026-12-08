@@ -144,6 +144,20 @@ impl Browser for Core {
         bc_safe::agent_page_log(agent, tab)
     }
 
+    fn page_tools(&self, agent: &str, tab: u64) -> Option<String> {
+        crate::bc_api::page_tools(agent, tab)
+    }
+
+    fn use_page_tool(
+        &self,
+        agent: &str,
+        tab: u64,
+        name: &str,
+        input: &str,
+    ) -> Option<browser::agents::PageToolAnswer> {
+        crate::bc_api::use_page_tool(agent, tab, name, input)
+    }
+
     fn disconnected(&self, agent: &str, _: &mut App) {
         if !agent.contains('\0') {
             call(|| bc_safe::agent_disconnected(agent));

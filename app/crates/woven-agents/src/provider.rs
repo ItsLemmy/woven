@@ -47,16 +47,6 @@ pub const PROVIDERS: &[Caps] = &[
         context: 200_000,
     },
     Caps {
-        id: "codex",
-        maker: "OpenAI",
-        assistant: "Codex",
-        provider: "ChatGPT",
-        efforts: &[],
-        effort_defaults: &[],
-        images_in: true,
-        context: 272_000,
-    },
-    Caps {
         id: "agy",
         maker: "Google",
         assistant: "Antigravity",

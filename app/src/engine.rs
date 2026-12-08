@@ -1604,6 +1604,14 @@ impl Browser for Engine {
         user_settings::get(|it| it.ad_blocking)
     }
 
+    fn picks_ad_filters(&self) -> bool {
+        ad_block_host::picks_filters()
+    }
+
+    fn add_ad_filter(&self, profile: u64, site: &str, selector: &str, _: &mut App) {
+        browser::ad_block::picked::add(profile, site, selector);
+    }
+
     fn playready_needs(&self) -> shell::PlayReady {
         shell::PlayReady::from_core(bc_safe::playready_needs())
     }

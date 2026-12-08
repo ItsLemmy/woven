@@ -81,7 +81,7 @@ pub(super) fn profile(name: &str) -> PathBuf {
 }
 
 #[cfg(unix)]
-fn fake_program(name: &str) -> PathBuf {
+pub(super) fn fake_program(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("switched-cli-{}-{name}", std::process::id()));
     _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -125,13 +125,24 @@ pub(super) fn files_holding(dir: &Path, text: &str) -> Vec<PathBuf> {
     found
 }
 
-fn pick(agents: &Entity<Agents>, agent: &str, on: &str, model: &str, cx: &mut TestAppContext) {
+pub(super) fn pick(
+    agents: &Entity<Agents>,
+    agent: &str,
+    on: &str,
+    model: &str,
+    cx: &mut TestAppContext,
+) {
     agents.update(cx, |agents, cx| {
         agents.task_action(agent, TaskAction::PickModel(on.into(), model.into()), cx)
     });
 }
 
-fn says_switched(agents: &Entity<Agents>, agent: &str, model: &str, cx: &mut TestAppContext) {
+pub(super) fn says_switched(
+    agents: &Entity<Agents>,
+    agent: &str,
+    model: &str,
+    cx: &mut TestAppContext,
+) {
     let lines = agents.read_with(cx, |agents, cx| {
         agents.conversation(agent, cx).unwrap().lines
     });
@@ -454,7 +465,7 @@ fn the_threads_chip_offers_the_users_other_ready_assistants_by_their_own_names(
             ready: Ready::SignedOut,
             ..Default::default()
         };
-        agents.tasks.found.insert(Cli::Codex, out);
+        agents.tasks.found.insert(Cli::Agy, out);
     });
     let road = agents.read_with(cx, |agents, _| agents.loop_road("q-key", None));
     let agent = agents
@@ -492,8 +503,8 @@ fn the_threads_chip_offers_the_users_other_ready_assistants_by_their_own_names(
             assert!(!title.contains(caps.maker), "{title}");
         }
     }
-    let codex = Cli::Codex.account_name();
-    assert!(!titles.iter().any(|title| title == codex), "{titles:?}");
+    let agy = Cli::Agy.account_name();
+    assert!(!titles.iter().any(|title| title == agy), "{titles:?}");
     let chip = agents.read_with(cx, |agents, cx| {
         agents.conversation(&agent, cx).unwrap().model
     });

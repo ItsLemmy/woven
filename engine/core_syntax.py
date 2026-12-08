@@ -21,6 +21,8 @@ pack <src> <out.tar.zst> <out dir> <toolchain dir>: the same for the Windows eng
 pack --platform linux <src> <out.tar.zst>: the same for the Linux engine's build, in out/Default,
   with the tests' target, which that build compiles too. The sysroot it compiles against is in the
   tree, so it's packed with the tree's headers. Its build files are rewritten as the Windows pack's.
+plain-sources: reads a BUILD.gn's unified diff on stdin and exits 0 if it only adds or removes plain
+  .cc/.h source entries, which a check follows, and 1 otherwise (Core on Linux's pack step).
 check <pack dir> <checkout> [<engine dir>]: runs clang -fsyntax-only on each core file the engine
   compiled, as the branch has it, with the build's own flags, against the runner's SDK. The engine
   dir is the engine/ the packed engine was built from: its series and patches. Given it, the pack's
@@ -420,6 +422,26 @@ def resolve_includes(core_dir):
     return deps
 
 
+PLAIN_SOURCE = re.compile(r'[+-]\s*"[\w./+-]+\.(cc|h)",?\s*')
+DIFF_HEADERS = ("diff --git ", "index ", "--- ", "+++ ", "@@")
+
+
+def plain_sources_only(diff):
+    """Whether a BUILD.gn's unified diff only adds or removes plain .cc/.h source entries.
+
+    The pack's flags are per target, and check() already compiles a file the pack lacks with the
+    core's flags and notes a file the branch dropped, so such a diff leaves the pack as good as it
+    was. Any other line (a dep, define, config, comment, new or deleted file) is not plain."""
+    changes = 0
+    for line in diff.splitlines():
+        if line.startswith(DIFF_HEADERS):
+            continue
+        if not PLAIN_SOURCE.fullmatch(line):
+            return False
+        changes += 1
+    return changes > 0
+
+
 def select_jobs(jobs, core_dir, changed_paths, added=()):
     changed = [p.strip().replace("\\", "/") for p in changed_paths if p.strip()]
     for path in changed:
@@ -651,6 +673,8 @@ if __name__ == "__main__":
             filtered.append(args[i])
             i += 1
     args = filtered
+    if args == ["plain-sources"]:
+        sys.exit(0 if plain_sources_only(sys.stdin.read()) else 1)
     if args[:1] == ["pack"] and not windows and len(args) in ((3,) if linux else (3, 4, 5)):
         pack(*args[1:], linux=linux)
     elif args[:1] == ["check"] and len(args) in (3, 4):

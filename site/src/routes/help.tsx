@@ -140,8 +140,9 @@ function Help() {
         <p>
           A thread is something you hand over to your own assistant, Claude or ChatGPT, which works
           on it in tabs of its own while you keep browsing. Sign in to the one you use in Settings ›
-          Providers: woven runs the Claude Code or Codex app on your computer, signed in with your
-          own account, and the sign-in stays on your computer.
+          Providers: woven runs the Claude Code app on your computer, or you continue with ChatGPT
+          on OpenAI’s own page. Either way it’s your own account, and the sign-in stays on your
+          computer.
         </p>
         <p>
           A thread sees only its own tabs, never your other tabs, your passwords or your cookies,

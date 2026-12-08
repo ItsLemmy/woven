@@ -104,6 +104,17 @@ impl AppHost for Glue {
     fn set_cookie_notices_hidden(&self, on: bool) {
         browser::user_settings::change(|it| it.cookie_notices_hidden = on);
     }
+
+    fn ad_filters(&self) -> Vec<woven_ui::settings::ListedSite> {
+        match bc_safe::ad_block_filters_locked() {
+            true => Vec::new(),
+            false => woven2_settings::plain_sites(&bc_safe::ad_block_filters()),
+        }
+    }
+
+    fn remove_ad_filter(&self, line: &str) {
+        browser::ad_block::picked::remove(line);
+    }
 }
 
 pub fn open(room: Option<SettingsRoom>, cx: &mut App) {

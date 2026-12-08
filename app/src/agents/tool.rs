@@ -6,6 +6,7 @@ use serde_json::Value;
 
 use super::{Agents, Call, Refused, ToolResult, is_task, task, tools};
 
+mod offered;
 mod own;
 mod page;
 mod tabs;
@@ -32,6 +33,7 @@ pub(super) trait AgentTool: Sized {
 pub(super) type Runs = fn(&mut Agents, Called, &mut Context<Agents>);
 
 pub(super) fn named(tool: &str, task: bool) -> Option<Runs> {
+    use offered::*;
     use own::*;
     use page::*;
     use tabs::*;
@@ -41,6 +43,8 @@ pub(super) fn named(tool: &str, task: bool) -> Option<Runs> {
         "your_tabs" => Agents::run_tool::<YourTabs>,
         "read_page" => Agents::run_tool::<ReadPage>,
         "page_log" => Agents::run_tool::<PageLog>,
+        super::offered::LIST => Agents::run_tool::<OfferedTools>,
+        super::offered::USE => Agents::run_tool::<UseOffered>,
         "open_tab" => Agents::run_tool::<OpenTab>,
         "list_profiles" => Agents::run_tool::<ListProfiles>,
         "navigate" | "snapshot" | "click" | "type" | "select" | "press_key" | "scroll"

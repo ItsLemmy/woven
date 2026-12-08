@@ -16,6 +16,7 @@ use crate::runner::Out;
 use crate::turns::{Step, Turns};
 
 const KEY: &str = "sk-test-secret-1234";
+pub const RECORDED: &str = include_str!("recorded/chatgpt-models.json");
 
 pub enum Answer {
     Send(String),

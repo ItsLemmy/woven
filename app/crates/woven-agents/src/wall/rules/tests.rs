@@ -84,7 +84,7 @@ proptest! {
 
     #[test]
     fn wall_text_has_balanced_parens_and_denies_all_kept_out(
-        cli_index in 0usize..2,
+        cli_index in 0usize..WALLED.len(),
         project in any::<bool>(),
         program_folder in any::<bool>(),
         port in 1024u16..65535,
@@ -134,19 +134,7 @@ impl Drop for Folder {
 }
 
 #[test]
-fn codex_writes_in_its_home_its_four_sign_in_names_alone_each_directly_in_it() {
-    let text = home(Cli::Codex);
-    let allows = write_allows(&text);
-    assert_eq!(
-        allows,
-        [
-            "(allow file-write* (regex (string-append \"^\" (regex-quote (param \"CLI_HOME\")) \
-             \"/\\\\.auth-[^/]+$\")))",
-            "(allow file-write* (literal (string-append (param \"CLI_HOME\") \"/auth.json\")))",
-            "(allow file-write* (literal (string-append (param \"CLI_HOME\") \"/auth.lock\")))",
-            "(allow file-write* (literal (string-append (param \"CLI_HOME\") \"/auth.json.lock\")))",
-        ]
-    );
+fn claude_writes_in_its_home_its_sign_in_names_alone_each_directly_in_it() {
     let text = home(Cli::Claude);
     let lock = "(literal (string-append (param \"CLI_HOME\") \"/.storage-write.lock\"))";
     assert_eq!(
@@ -162,7 +150,6 @@ fn codex_writes_in_its_home_its_four_sign_in_names_alone_each_directly_in_it() {
         "(deny file-write-create (require-all {lock} (require-not (vnode-type DIRECTORY))))"
     );
     assert!(text.lines().any(|line| line == folder_alone));
-    assert!(!home(Cli::Codex).contains("storage-write"));
 }
 
 #[test]
@@ -215,10 +202,7 @@ fn nothing_but_a_plain_file_is_made_under_a_sign_in_name_and_that_rule_is_last()
 fn every_parameter_inside_a_regex_is_quoted() {
     let shapes = shapes();
     let texts = shapes.iter().map(text);
-    for text in [home(Cli::Codex), home(Cli::Claude), mark()]
-        .into_iter()
-        .chain(texts)
-    {
+    for text in [home(Cli::Claude), mark()].into_iter().chain(texts) {
         let above = format!("(regex (param \"{ABOVE}\"))");
         assert!(text.matches(&above).count() <= 1);
         let text = text.replace(&above, "");
@@ -269,10 +253,7 @@ fn the_mark_is_a_parameter_alone_and_no_line_allows_the_control() {
     let control = CONTROL.to_str().unwrap();
     let shapes = shapes();
     let texts = shapes.iter().map(|shape| ours(&text(shape)).to_string());
-    for text in [home(Cli::Codex), home(Cli::Claude), mark()]
-        .into_iter()
-        .chain(texts)
-    {
+    for text in [home(Cli::Claude), mark()].into_iter().chain(texts) {
         assert!(!text.contains(&mark_name) && !text.contains(control));
         for line in text
             .lines()
@@ -297,10 +278,7 @@ fn the_mark_is_a_parameter_alone_and_no_line_allows_the_control() {
 fn every_line_closes_what_it_opens() {
     let shapes = shapes();
     let texts = shapes.iter().map(|shape| ours(&text(shape)).to_string());
-    for text in [home(Cli::Codex), home(Cli::Claude), mark()]
-        .into_iter()
-        .chain(texts)
-    {
+    for text in [home(Cli::Claude), mark()].into_iter().chain(texts) {
         for line in text.lines() {
             let mut depth = 0i32;
             let mut quoted = false;
@@ -324,12 +302,7 @@ fn every_line_closes_what_it_opens() {
 fn shapes() -> Vec<Shape> {
     let mut shapes = Vec::new();
     for cli in WALLED {
-        let projects: &[bool] = if cli == Cli::Claude {
-            &[false, true]
-        } else {
-            &[false]
-        };
-        for &project in projects {
+        for project in [false, true] {
             for (program_folder, developer) in [true, false]
                 .into_iter()
                 .flat_map(|one| [(one, false), (one, true)])
@@ -989,11 +962,11 @@ fn the_rules_name_each_path_resolved_and_fit_the_launcher() {
         program: Program::Folder(&program),
         bridge: &bridge,
         cli_home: &home,
-        claude_config: None,
+        claude_config: Some(&folder.0.join("Tasks/.claude.json")),
         project: None,
         developer: None,
     };
-    let rules = rules(Cli::Codex, 49152, &paths, place.mark(), false).unwrap();
+    let rules = rules_for(&paths, place.mark()).unwrap();
     let keys: Vec<&str> = rules.params.iter().map(|(key, _)| *key).collect();
     for (at, key) in keys.iter().enumerate() {
         assert!(!keys[..at].contains(key), "{key}");
@@ -1087,7 +1060,12 @@ fn the_bridge_is_its_own_literal_and_nothing_of_the_bundle_is_a_subpath() {
 }
 
 fn rules_for(paths: &Paths, mark: &Mark) -> io::Result<Rules> {
-    rules(Cli::Codex, 49152, paths, mark, false)
+    let config = paths.cli_home.join(".claude.json");
+    let paths = Paths {
+        claude_config: Some(paths.claude_config.unwrap_or(&config)),
+        ..*paths
+    };
+    rules(Cli::Claude, 49152, &paths, mark, false)
 }
 
 #[cfg(target_os = "macos")]

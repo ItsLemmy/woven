@@ -273,10 +273,33 @@ pub fn capped_after(text: String, before: usize) -> String {
     }
 }
 
-pub fn listed(agent: &str, your_tabs: bool) -> Value {
+pub const OFFERED: [&str; 2] = [super::offered::LIST, super::offered::USE];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shown {
+    pub your_tabs: bool,
+    pub offered: bool,
+}
+
+impl Default for Shown {
+    fn default() -> Self {
+        Shown {
+            your_tabs: true,
+            offered: true,
+        }
+    }
+}
+
+impl Shown {
+    fn hides(self, tool: &str) -> bool {
+        (!self.your_tabs && YOUR_TABS.contains(&tool)) || (!self.offered && OFFERED.contains(&tool))
+    }
+}
+
+pub fn listed(agent: &str, shown: Shown) -> Value {
     let mut tools = list(agent);
-    if let (false, Some(tools)) = (your_tabs, tools.as_array_mut()) {
-        tools.retain(|tool| !YOUR_TABS.iter().any(|name| tool["name"] == *name));
+    if let Some(tools) = tools.as_array_mut() {
+        tools.retain(|tool| !tool["name"].as_str().is_some_and(|name| shown.hides(name)));
     }
     tools
 }
@@ -312,8 +335,8 @@ pub fn names(agent: &str) -> Vec<String> {
         .collect()
 }
 
-pub fn has(agent: &str, tool: &str, your_tabs: bool) -> bool {
-    if !your_tabs && YOUR_TABS.contains(&tool) {
+pub fn has(agent: &str, tool: &str, shown: Shown) -> bool {
+    if shown.hides(tool) {
         return false;
     }
     static NAMES: [std::sync::OnceLock<Vec<String>>; 3] = [
@@ -395,12 +418,8 @@ fn title_tool() -> Value {
 
 pub const FILE_TOOLS: [&str; 1] = ["read_file"];
 
-pub fn handed(agent: &str, cli: super::runner::Cli) -> Vec<String> {
-    let mut names = names(agent);
-    if cli == super::runner::Cli::Codex {
-        names.retain(|name| !FILE_TOOLS.contains(&name.as_str()));
-    }
-    names
+pub fn handed(agent: &str) -> Vec<String> {
+    names(agent)
 }
 
 fn read_file_tool() -> Value {
@@ -770,6 +789,7 @@ fn shared() -> Value {
     let pixel = |from: &str| json!({ "type": "number", "minimum": 0, "description": format!("Pixels from the {from} of your latest screenshot of the tab.") });
     let wait_for = json!({ "type": "string", "description": "Text to wait for in the page, as an app's content that comes after its page has loaded. The answer says whether it showed." });
     let wait_seconds = json!({ "type": "number", "exclusiveMinimum": 0, "maximum": MAX_WAIT, "description": "How long wait_for waits, in seconds; 5 if not given." });
+    let [offered_tools, use_offered_tool] = super::offered::tool_list(&tab);
     let tabs = json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false });
     let profile = json!({ "type": "string", "description": format!("The profile to open it in, by its name from list_profiles: each has its own sign-ins, cookies and history. Name the profile the user named; otherwise leave it out and {PRODUCT} picks one.") });
     json!([
@@ -941,6 +961,8 @@ fn shared() -> Value {
             },
             "annotations": { "readOnlyHint": true, "openWorldHint": true },
         },
+        offered_tools,
+        use_offered_tool,
         {
             "name": "click",
             "title": "Click",
@@ -1530,6 +1552,18 @@ fn words(did: &Did, tense: Tense, object: bool) -> String {
             "Couldn't read failed requests on",
             site("the page"),
         ),
+        super::offered::LIST => (
+            "Looking at the tools",
+            "Looked at the tools",
+            "Couldn't look at the tools",
+            format!("{} offers", site("the page")),
+        ),
+        super::offered::USE => (
+            "Using a tool",
+            "Used a tool",
+            "Couldn't use a tool",
+            format!("{} offers", site("the page")),
+        ),
         "screenshot" => (
             "Looking",
             "Looked",
@@ -1778,8 +1812,17 @@ pub fn group_title(did: &Did, pages: usize, tense: Tense) -> String {
         ..did.clone()
     };
     match did.tool.as_str() {
-        "open_tab" | "navigate" | "back" | "forward" | "read_page" | "snapshot" | "screenshot"
-        | "upload" | CONSOLE | PAGE_LOG_FAILED => step_title(&on("pages"), tense),
+        "open_tab"
+        | "navigate"
+        | "back"
+        | "forward"
+        | "read_page"
+        | "snapshot"
+        | "screenshot"
+        | "upload"
+        | CONSOLE
+        | PAGE_LOG_FAILED
+        | super::offered::LIST => step_title(&on("pages"), tense),
         "scroll" if matches!(did.target.as_str(), "up" | "down" | "") => {
             step_title(&on("pages"), tense)
         }
@@ -1791,7 +1834,10 @@ pub fn group_title(did: &Did, pages: usize, tense: Tense) -> String {
 
 pub fn step_glyph(tool: &str) -> &'static str {
     match tool {
-        "read_page" | "snapshot" | CONSOLE | PAGE_LOG_FAILED => "icons/text-align-start.svg",
+        "read_page" | "snapshot" | CONSOLE | PAGE_LOG_FAILED | super::offered::LIST => {
+            "icons/text-align-start.svg"
+        }
+        super::offered::USE => "icons/mouse-pointer-2.svg",
         "click" | "click_at" | "drag" => "icons/mouse-pointer-2.svg",
         "type" | "type_at" => "icons/type.svg",
         "select" => "icons/chevrons-up-down.svg",
@@ -1832,7 +1878,7 @@ const OWN_WORDS: [&str; 6] = [
     "ask",
 ];
 
-const JUDGED_FIRST: [&str; 9] = [
+const JUDGED_FIRST: [&str; 10] = [
     "click",
     "click_at",
     "drag",
@@ -1842,6 +1888,7 @@ const JUDGED_FIRST: [&str; 9] = [
     "press_key",
     "request",
     "run_steps",
+    super::offered::USE,
 ];
 
 pub fn product_words(did: &Did, running: bool, refused: bool, waiting: bool) -> bool {
@@ -1887,7 +1934,7 @@ impl StepKind {
         match did.tool.as_str() {
             SEARCHED => StepKind::Searched,
             "open_tab" | "navigate" | "back" | "forward" => StepKind::Opened,
-            "read_page" | "snapshot" => StepKind::Read,
+            "read_page" | "snapshot" | super::offered::LIST => StepKind::Read,
             "screenshot" => StepKind::Looked,
             "click" | "click_at" | "drag" => StepKind::Clicked,
             "type" | "type_at" => StepKind::Typed,
@@ -2016,6 +2063,8 @@ pub fn describe(action: &str) -> &'static str {
         "read_page" => "Read the page",
         CONSOLE => "Read the console",
         PAGE_LOG_FAILED => "Read failed requests",
+        super::offered::LIST => "Looked at the tools the page offers",
+        super::offered::USE => "Used a tool the page offers",
         "open_tab" => "Opened a page",
         "navigate" => "Went to a page",
         SEARCHED | PROGRAM_SEARCHED => "Searched the web",

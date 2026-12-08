@@ -45,7 +45,11 @@ fn its_tabs(run: &Run, thread: &str) -> Vec<(u64, &'static str)> {
 }
 
 fn listed(agent: &str, on: bool) -> Vec<String> {
-    let listed = tools::listed(agent, on);
+    let shown = tools::Shown {
+        your_tabs: on,
+        ..Default::default()
+    };
+    let listed = tools::listed(agent, shown);
     (listed.as_array().into_iter().flatten())
         .filter_map(|tool| tool["name"].as_str())
         .filter(|name| YOUR_TABS.contains(name))
@@ -225,7 +229,10 @@ fn only_the_products_own_threads_have_them(cx: &mut TestAppContext) {
     for agent in ["claude-code", "task-3-1"] {
         assert!(listed(agent, true).is_empty(), "{agent}");
         for tool in YOUR_TABS {
-            assert!(!tools::has(agent, tool, true), "{agent} {tool}");
+            assert!(
+                !tools::has(agent, tool, Default::default()),
+                "{agent} {tool}"
+            );
         }
     }
     let (agents, _, _) = connected(cx);

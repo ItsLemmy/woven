@@ -126,8 +126,8 @@ function Home() {
               </div>
             </div>
             <p>
-              <strong>Your own assistant.</strong> Threads run Claude Code or Codex on your Claude
-              or ChatGPT plan, with no API key needed and no AI service from woven.
+              <strong>Your own assistant.</strong> Threads run on your Claude or ChatGPT plan, with
+              no API key needed and no AI service from woven.
             </p>
           </article>
           <article className="reveal">

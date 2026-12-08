@@ -580,7 +580,7 @@ impl Provider {
     pub fn label(self) -> &'static str {
         match self {
             Provider::Anthropic => "Anthropic · Claude",
-            Provider::OpenAi => "OpenAI · Codex",
+            Provider::OpenAi => "OpenAI · ChatGPT",
             Provider::Antigravity => "Google · Antigravity",
         }
     }
@@ -588,8 +588,17 @@ impl Provider {
     pub fn cli(self) -> &'static str {
         match self {
             Provider::Anthropic => "Claude",
-            Provider::OpenAi => "Codex",
+            Provider::OpenAi => "ChatGPT",
             Provider::Antigravity => "agy",
+        }
+    }
+
+    pub fn connected(self) -> String {
+        match self {
+            Provider::OpenAi => format!("Signed in with {}", self.cli()),
+            Provider::Anthropic | Provider::Antigravity => {
+                format!("Connected via local {} CLI", self.cli())
+            }
         }
     }
 
@@ -1948,7 +1957,7 @@ impl OnboardingView {
             let (color, mark) = provider.badge();
             let label = said(provider.label());
             let sub = said(match &link {
-                Link::In => format!("Connected via local {} CLI", provider.cli()),
+                Link::In => provider.connected(),
                 Link::SigningIn => "Signing in… finish in the window that opened".into(),
                 Link::Out => "Sign in with your own account".into(),
                 Link::Failed(why) => why.clone(),
@@ -5144,7 +5153,7 @@ mod tests {
             Link::In,
             "a connected CLI stays"
         );
-        assert_eq!(Provider::OpenAi.cli(), "Codex");
+        assert_eq!(Provider::OpenAi.cli(), "ChatGPT");
     }
 
     #[test]
@@ -5442,14 +5451,14 @@ mod tests {
         let words = drawn(&view, cx);
         assert!(has(&words, "Signing in… finish in the window that opened"));
         assert!(has(&words, "Cancel"));
-        assert!(!has(&words, "Connected via local Codex CLI"));
+        assert!(!has(&words, "Signed in with ChatGPT"));
         assert!(!has(&words, "Allow threads in Private windows"));
         view.update(cx, |view, cx| {
             view.update_state(cx, |state| state.linked(Provider::OpenAi, Link::In))
         });
         let words = drawn(&view, cx);
         for expected in [
-            "Connected via local Codex CLI",
+            "Signed in with ChatGPT",
             "GPT-5.3-Codex",
             "Medium",
             "Ask",

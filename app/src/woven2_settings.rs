@@ -12,10 +12,10 @@ use woven_agents::tier::Tier;
 use woven_ui::field::{Effort, ModelChoice};
 use woven_ui::model::{ActivityEntry, SiteGrant, SpaceSummary, SurfaceStyle};
 use woven_ui::settings::{
-    AboutInfo, AddressPill, AppStarts, ArchiveAfter, Change, Choice, LinkRule, ListedSite, Notify,
-    PageZoom, Pref, Preferences, Profile, ProfilePrefs, Provider, ReleaseTrack, Request,
-    SearchEngine, SettingsHost, SettingsRoom, SettingsState, SettingsView, Sidebar, SiteList,
-    SiteLists, Startup,
+    AboutInfo, AddressPill, AppStarts, ArchiveAfter, Change, Choice, HookRow, LinkRule, ListedSite,
+    NOT_RUN, Notify, PageZoom, Pref, Preferences, Profile, ProfilePrefs, Provider, ReleaseTrack,
+    Request, SearchEngine, SettingsHost, SettingsRoom, SettingsState, SettingsView, Sidebar,
+    SiteList, SiteLists, Startup,
 };
 
 use crate::account::{self, Status};
@@ -92,6 +92,10 @@ pub trait AppHost {
         None
     }
     fn set_cookie_notices_hidden(&self, _on: bool) {}
+    fn ad_filters(&self) -> Vec<ListedSite> {
+        Vec::new()
+    }
+    fn remove_ad_filter(&self, _line: &str) {}
 }
 
 pub fn room_to_open(asked: Option<SettingsRoom>, kept: Option<SettingsRoom>) -> SettingsRoom {
@@ -232,12 +236,14 @@ pub struct LiveAgents {
     pub threads: bool,
     pub other_apps: bool,
     pub your_tabs: bool,
+    pub page_tools: bool,
     pub notify: Nudge,
     pub providers: Vec<Provider>,
     pub models: Vec<ModelChoice>,
     pub chosen_model: Option<Arc<str>>,
     pub activity: Vec<ActivityEntry>,
     pub grants: Vec<SiteGrant>,
+    pub hooks: Vec<HookRow>,
     pub others_start: Tier,
     pub starts: AppStarts,
 }
@@ -248,12 +254,14 @@ impl Default for LiveAgents {
             threads: true,
             other_apps: false,
             your_tabs: true,
+            page_tools: true,
             notify: Nudge::Away,
             providers: Vec::new(),
             models: Vec::new(),
             chosen_model: None,
             activity: Vec::new(),
             grants: Vec::new(),
+            hooks: Vec::new(),
             others_start: Tier::default(),
             starts: AppStarts::default(),
         }
@@ -440,6 +448,23 @@ pub fn activity_entry(activity: &agents::Activity, name: &str, now: SystemTime) 
     }
 }
 
+pub fn hook_row(hook: &agents::hooks::Hook, now: SystemTime) -> HookRow {
+    use agents::hooks::Last;
+    let ago = |at| agents::ago(at, now).to_lowercase();
+    let status = match (&hook.last, hook.running) {
+        (_, 1..) => "Running…".to_string(),
+        (None, _) => NOT_RUN.to_string(),
+        (Some(Last::Ran(at)), _) => format!("Last ran {}", ago(*at)),
+        (Some(Last::Failed(at, why)), _) => format!("Failed {}: {why}", ago(*at)),
+    };
+    HookRow {
+        id: hook.id,
+        event: hook.event,
+        command: hook.command.as_str().into(),
+        status: status.into(),
+    }
+}
+
 pub fn build_settings_snapshot(live: &Live) -> SettingsState {
     let spaces = (live.spaces.iter())
         .map(|space| SpaceSummary {
@@ -509,6 +534,7 @@ pub fn build_settings_snapshot(live: &Live) -> SettingsState {
         default_model,
         effort: ui2.effort,
         see_tabs: agents.your_tabs,
+        page_tools: agents.page_tools,
         notify: notify_choice(agents.notify),
         private_threads: ui2.private_threads,
         sidebar: ui2.sidebar,
@@ -529,6 +555,7 @@ pub fn build_settings_snapshot(live: &Live) -> SettingsState {
     state.providers = agents.providers.clone();
     state.models = agents.models.clone();
     state.grants = agents.grants.clone();
+    state.hooks = agents.hooks.clone();
     state.activity = agents.activity.clone();
     state.is_default = live.is_default;
     state.account = live.account.signed_in();
@@ -549,6 +576,7 @@ pub fn carry(state: &mut SettingsState, fresh: SettingsState) {
     state.providers = fresh.providers;
     state.models = fresh.models;
     state.grants = fresh.grants;
+    state.hooks = fresh.hooks;
     state.activity = fresh.activity;
     state.is_default = fresh.is_default;
     state.account = fresh.account;
@@ -587,6 +615,7 @@ pub enum AgentEdit {
     Threads(bool),
     OtherApps(bool),
     YourTabs(bool),
+    PageTools(bool),
     Notify(Nudge),
     Model(Cli, Arc<str>),
     OthersStart(Tier),
@@ -595,6 +624,8 @@ pub enum AgentEdit {
     Fence { profile: Arc<str>, site: Arc<str> },
     Unfence { profile: Arc<str>, site: Arc<str> },
     Unmark { profile: Arc<str>, site: Arc<str> },
+    AddHook(agents::hooks::HookEvent, Arc<str>),
+    RemoveHook(u64),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -736,6 +767,7 @@ fn pref_effect(pref: Pref, state: &SettingsState) -> Effect {
             }
         }
         Pref::SeeTabs => Effect::Agents(AgentEdit::YourTabs(p.see_tabs)),
+        Pref::PageTools => Effect::Agents(AgentEdit::PageTools(p.page_tools)),
         Pref::NotifyMe => Effect::Agents(AgentEdit::Notify(nudge(p.notify))),
         Pref::DefaultModel => model_effect(state),
         Pref::AutoUpdate => Effect::AutomaticUpdates(p.auto_update),
@@ -818,6 +850,10 @@ pub fn route(action: SettingsAction) -> Effect {
                 Effect::Ungrant(profile.clone(), *list, key.clone())
             }
             Change::LinkRules => Effect::LinkRules(state.link_rules.clone()),
+            Change::AddHook { event, command } => {
+                Effect::Agents(AgentEdit::AddHook(*event, command.clone()))
+            }
+            Change::RemoveHook(id) => Effect::Agents(AgentEdit::RemoveHook(*id)),
         },
         SettingsAction::Request(request) => match request {
             Request::Pref(pref) => request_effect(*pref),
@@ -940,6 +976,7 @@ fn site_lists(services: &Services, profile: u64) -> SiteLists {
             false => Vec::new(),
         },
         zoom: zoomed_sites(&services.app.zoomed_sites(profile)),
+        filters: services.app.ad_filters(),
     }
 }
 
@@ -956,6 +993,7 @@ fn ungrant(services: &Services, profile: &str, list: SiteList, key: &str, cx: &m
         SiteList::Zoom => services.app.reset_zoom(id, key, cx),
         SiteList::DeveloperMode => _ = bc_safe::developer_mode_turn_off_site(id, key),
         SiteList::SystemEngine => _ = bc_safe::system_engine_use_site(id, key, false),
+        SiteList::Filters => services.app.remove_ad_filter(key),
     }
 }
 
@@ -973,6 +1011,26 @@ fn listed_for(profile: &str, cx: &App) -> (Vec<Arc<str>>, Vec<Arc<str>>) {
         shown(agents.fenced(folder)),
         shown(&agents.sensitive_sites(folder)),
     )
+}
+
+fn account_provider(agents: &Agents, wire: &'static dyn agents::model::Wire) -> Provider {
+    use agents::accounts::Row;
+    let maker = agents::provider::maker_of(wire.maker());
+    let (connected, busy, status): (bool, bool, Arc<str>) = match agents.account_row(wire.id()) {
+        Row::SignedIn => (true, false, "".into()),
+        Row::SigningIn => (false, true, "Signing in…".into()),
+        Row::Failed(said) => (false, false, said.into()),
+        Row::Idle => (false, false, "".into()),
+    };
+    Provider {
+        name: wire.name().into(),
+        connected,
+        busy,
+        status,
+        by: maker.map(|(name, ..)| name),
+        glyph: maker.map(|(_, mark, size)| (mark, size)),
+        signs_in: wire.sign_in().map(|oauth| oauth.words),
+    }
 }
 
 fn live_agents(cx: &App) -> LiveAgents {
@@ -998,9 +1056,18 @@ fn live_agents(cx: &App) -> LiveAgents {
                 connected: connected(cli),
                 busy,
                 status,
+                ..Provider::default()
             }
         })
+        .chain(agents::accounts::offered().map(|wire| account_provider(&agents, wire)))
         .collect();
+    let account_models = (agents.loop_accounts().iter()).flat_map(|account| {
+        (account.models.iter()).map(|model| ModelChoice {
+            provider: account.maker.as_ref().into(),
+            id: model.id.as_str().into(),
+            label: plain(&model.name),
+        })
+    });
     let models = (Cli::ALL.into_iter().filter(|cli| connected(*cli)))
         .flat_map(|cli| {
             (agents.task_listing(cli).listed.into_iter()).map(move |(id, label)| ModelChoice {
@@ -1009,6 +1076,7 @@ fn live_agents(cx: &App) -> LiveAgents {
                 label: plain(&label),
             })
         })
+        .chain(account_models)
         .collect();
     let chosen_model = (Cli::ALL.into_iter())
         .find(|cli| connected(*cli))
@@ -1027,6 +1095,9 @@ fn live_agents(cx: &App) -> LiveAgents {
             never: !may,
         })
         .collect();
+    let hooks = (agents.hooks().iter())
+        .map(|hook| hook_row(hook, now))
+        .collect();
     let start = |client: Client| {
         (agents.is_connected(client) || agents.is_stale(client)).then(|| agents.starts_at(client))
     };
@@ -1040,12 +1111,14 @@ fn live_agents(cx: &App) -> LiveAgents {
         threads: agents.threads(),
         other_apps: agents.other_apps(),
         your_tabs: agents.your_tabs(),
+        page_tools: agents.page_tools(),
         notify: agents.notify(),
         providers,
         models,
         chosen_model,
         activity,
         grants,
+        hooks,
         others_start: agents.others_start(),
         starts,
     }
@@ -1146,11 +1219,14 @@ fn edit_agents(edit: AgentEdit, cx: &mut App) {
         AgentEdit::Threads(on) => agents.set_threads(on, cx),
         AgentEdit::OtherApps(on) => agents.set_other_apps(on, cx),
         AgentEdit::YourTabs(on) => agents.set_your_tabs(on, cx),
+        AgentEdit::PageTools(on) => agents.set_page_tools(on, cx),
         AgentEdit::Notify(nudge) => agents.set_notify(nudge, cx),
         AgentEdit::Model(cli, id) => agents.set_task_model(cli, &id, cx),
         AgentEdit::OthersStart(tier) => agents.set_others_start(tier, cx),
         AgentEdit::StartsAt(client, tier) => agents.set_starts_at(client, tier, cx),
         AgentEdit::Revoke { agent, site } => agents.revoke(&agent, Some(&site), cx),
+        AgentEdit::AddHook(event, command) => _ = agents.add_hook(event, &command, cx),
+        AgentEdit::RemoveHook(id) => agents.remove_hook(id, cx),
         AgentEdit::Fence { profile, site } => {
             if let Some(folder) = agents.folder_named(&profile) {
                 agents.fence(&folder, &site, cx);
@@ -1319,6 +1395,13 @@ fn connect(provider: Option<Arc<str>>, cx: &mut App) {
     let Some(agents) = agents::global(cx) else {
         return;
     };
+    let account = (agents::accounts::offered()).find(|wire| match &provider {
+        Some(name) => wire.name() == &**name,
+        None => false,
+    });
+    if let Some(wire) = account {
+        return connect_account(wire, cx);
+    }
     let disconnect = agents.update(cx, |agents, cx| {
         use woven_agents::sign_in::Row;
         let signed_in = |cli: &Cli| agents.found(*cli) == woven_agents::ready::Ready::SignedIn;
@@ -1354,6 +1437,33 @@ fn connect(provider: Option<Arc<str>>, cx: &mut App) {
             }),
             cx,
         );
+    }
+}
+
+fn connect_account(wire: &'static dyn agents::model::Wire, cx: &mut App) {
+    use agents::accounts::Row;
+    let Some(agents) = agents::global(cx) else {
+        return;
+    };
+    let row = agents.read(cx).account_row(wire.id());
+    match row {
+        Row::SigningIn => agents.update(cx, |agents, _| agents.cancel_account_sign_in(wire.id())),
+        Row::SignedIn => dialog::ask_returning(
+            None,
+            format!("Sign out of {}?", wire.name()),
+            "Agent threads using this account will stop until you sign in again.".into(),
+            "Sign Out",
+            Return::Action,
+            Box::new(move |cx| {
+                if let Some(agents) = agents::global(cx) {
+                    agents.update(cx, |agents, cx| agents.sign_out_account(wire.id(), cx));
+                }
+            }),
+            cx,
+        ),
+        Row::Idle | Row::Failed(_) => {
+            agents.update(cx, |agents, cx| agents.sign_in_account(wire.id(), cx))
+        }
     }
 }
 

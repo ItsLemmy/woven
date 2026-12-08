@@ -78,6 +78,9 @@ struct Made {
     more_spaces: RefCell<Vec<(String, u64)>>,
     page_logs: RefCell<HashMap<u64, (String, bool)>>,
     page_log_asked: RefCell<Vec<(String, u64)>>,
+    page_tools: RefCell<HashMap<u64, String>>,
+    page_tool_answers: RefCell<HashMap<String, Option<String>>>,
+    page_tool_runs: RefCell<Vec<(u64, String, String)>>,
     default_browser: std::cell::Cell<bool>,
 }
 
@@ -240,6 +243,24 @@ impl Browser for Made {
     fn page_log(&self, agent: &str, tab: u64) -> (String, bool) {
         self.page_log_asked.borrow_mut().push((agent.into(), tab));
         (self.page_logs.borrow().get(&tab).cloned()).unwrap_or_default()
+    }
+
+    fn page_tools(&self, _: &str, tab: u64) -> Option<String> {
+        Some((self.page_tools.borrow().get(&tab).cloned()).unwrap_or_else(|| "[]".into()))
+    }
+
+    fn use_page_tool(
+        &self,
+        _: &str,
+        tab: u64,
+        name: &str,
+        input: &str,
+    ) -> Option<crate::agents::PageToolAnswer> {
+        (self.page_tool_runs.borrow_mut()).push((tab, name.into(), input.into()));
+        let answer = self.page_tool_answers.borrow().get(name).cloned();
+        let (answering, answered) = futures::channel::oneshot::channel();
+        _ = answering.send(answer.unwrap_or_else(|| Some("Done.".into())));
+        Some(answered)
     }
 
     fn disconnected(&self, agent: &str, _: &mut App) {
@@ -909,7 +930,7 @@ impl Clients for Configs {
         let boxed = *self.sign_ins_boxed.lock().unwrap();
         Ok(Box::new(StandInSignIn {
             cli,
-            here: cli == crate::agents::runner::Cli::Codex || boxed,
+            here: boxed,
             heard,
             cancelled,
         }))
@@ -1380,28 +1401,32 @@ fn a_click_while_a_look_runs_is_looked_for_after_it(cx: &mut TestAppContext) {
     let looks = || configs.looks.load(Ordering::SeqCst);
     let found = |cx: &mut TestAppContext| {
         agents.read_with(cx, |agents, _| {
-            [Cli::Claude, Cli::Codex].map(|cli| agents.tasks.found.contains_key(&cli))
+            [Cli::Claude, Cli::Agy].map(|cli| agents.tasks.found.contains_key(&cli))
         })
     };
     agents.update(cx, |agents, cx| {
         agents.look_up_assistant(Cli::Claude, cx);
-        agents.look_up_assistant(Cli::Codex, cx);
+        agents.look_up_assistant(Cli::Agy, cx);
         agents.models_shown(cx);
         agents.look_for_task_agents(cx);
     });
     cx.run_until_parked();
-    assert_eq!(looks(), 2, "Claude's, then Codex's after it");
+    assert_eq!(looks(), 2, "Claude's, then Antigravity's after it");
     assert_eq!(found(cx), [true, true]);
 
     agents.update(cx, |agents, cx| {
         agents.set_threads(true, cx);
         agents.look_up_assistant(Cli::Claude, cx);
         agents.look_for_task_agents(cx);
-        agents.look_up_assistant(Cli::Codex, cx);
+        agents.look_up_assistant(Cli::Agy, cx);
         agents.set_threads(false, cx);
     });
     cx.run_until_parked();
-    assert_eq!(looks(), 4, "Claude's, then the click on Codex's alone");
+    assert_eq!(
+        looks(),
+        4,
+        "Claude's, then the click on Antigravity's alone"
+    );
 }
 
 #[gpui::test]
@@ -1450,10 +1475,7 @@ fn models_looks_for_the_assistants_only_as_it_opens(cx: &mut TestAppContext) {
         clicked.contains(&(Cli::Claude, Offer::SignIn)),
         "{clicked:?}"
     );
-    assert!(
-        clicked.contains(&(Cli::Codex, Offer::Nothing)),
-        "{clicked:?}"
-    );
+    assert!(clicked.contains(&(Cli::Agy, Offer::Nothing)), "{clicked:?}");
     agents.update(cx, |agents, cx| {
         agents.set_threads(true, cx);
         agents.models_shown(cx);
@@ -1471,7 +1493,7 @@ fn models_looks_for_the_assistants_only_as_it_opens(cx: &mut TestAppContext) {
             .collect::<Vec<_>>()
     });
     assert!(after.contains(&(Cli::Claude, Offer::SignIn)), "{after:?}");
-    assert!(after.contains(&(Cli::Codex, Offer::Get)), "{after:?}");
+    assert!(after.contains(&(Cli::Agy, Offer::Get)), "{after:?}");
 }
 
 #[gpui::test]
@@ -3876,7 +3898,7 @@ fn no_tool_reads_a_card_or_another_tasks_steps() {
 
 #[test]
 fn every_tool_and_step_is_in_one_class() {
-    const READS: [&str; 18] = [
+    const READS: [&str; 19] = [
         tools::WAIT_FOR_EVENT,
         "read_file",
         "list_profiles",
@@ -3891,12 +3913,13 @@ fn every_tool_and_step_is_in_one_class() {
         "snapshot",
         "read_page",
         "page_log",
+        crate::agents::offered::LIST,
         "scroll",
         "screenshot",
         "wait",
         "check",
     ];
-    const ACTS_ON: [&str; 9] = [
+    const ACTS_ON: [&str; 10] = [
         "click",
         "type",
         "select",
@@ -3906,6 +3929,7 @@ fn every_tool_and_step_is_in_one_class() {
         "type_at",
         "request",
         "run_steps",
+        crate::agents::offered::USE,
     ];
     const ARRANGES: [&str; 10] = [
         "put_in_folder",
@@ -7318,6 +7342,8 @@ fn agents_get_only_the_allowlisted_tools(cx: &mut TestAppContext) {
             "read_page",
             "wait_for_event",
             "page_log",
+            "offered_tools",
+            "use_offered_tool",
             "click",
             "type",
             "click_at",
@@ -8048,16 +8074,13 @@ mod tasks {
         agents.update(cx, |agents, cx| {
             let found = Found {
                 ready: Ready::SignedIn,
-                program: Some("/opt/codex".into()),
+                program: Some("/opt/agy".into()),
                 ..Default::default()
             };
-            agents.tasks.found.insert(Cli::Codex, found);
-            agents.set_default_task_agent(Cli::Codex, cx);
+            agents.tasks.found.insert(Cli::Agy, found);
+            agents.set_default_task_agent(Cli::Agy, cx);
         });
-        assert!(
-            sort(cx).is_none(),
-            "Codex has no switch keeping a run to the list"
-        );
+        assert!(sort(cx).is_none(), "Antigravity sorts nothing");
     }
 
     #[cfg(unix)]
@@ -12687,8 +12710,8 @@ mod tasks {
                 ready: Ready::SignedIn,
                 ..Default::default()
             };
-            agents.tasks.found.insert(Cli::Codex, found);
-            agents.set_default_task_agent(Cli::Codex, cx);
+            agents.tasks.found.insert(Cli::Agy, found);
+            agents.set_default_task_agent(Cli::Agy, cx);
         });
         let listed: Vec<Cli> = agents.read_with(cx, |agents, _| {
             agents
@@ -12697,9 +12720,9 @@ mod tasks {
                 .map(|agent| agent.cli)
                 .collect()
         });
-        assert_eq!(listed, [Cli::Codex, Cli::Claude]);
+        assert_eq!(listed, [Cli::Agy, Cli::Claude]);
         agents.update(cx, |agents, cx| {
-            agents.tasks.found.get_mut(&Cli::Codex).unwrap().ready = Ready::SignedOut;
+            agents.tasks.found.get_mut(&Cli::Agy).unwrap().ready = Ready::SignedOut;
             agents.set_threads(false, cx);
         });
         assert!(
@@ -12711,7 +12734,7 @@ mod tasks {
     }
 
     #[gpui::test]
-    fn a_going_threads_model_offers_each_ready_assistant_and_codex_takes_another_model(
+    fn a_going_threads_model_offers_each_ready_assistant_and_antigravity_takes_another_model(
         cx: &mut TestAppContext,
     ) {
         use crate::agents::ready::Models;
@@ -12727,15 +12750,15 @@ mod tasks {
             };
             let found = Found {
                 ready: Ready::SignedIn,
-                program: Some("/opt/codex".into()),
+                program: Some("/opt/agy".into()),
                 models: Some(listed),
                 ..Default::default()
             };
-            agents.tasks.found.insert(Cli::Codex, found);
+            agents.tasks.found.insert(Cli::Agy, found);
         });
-        let codex = agents
+        let agy = agents
             .update(cx, |agents, cx| {
-                agents.start_task(Cli::Codex, "Compare passes", page(), 1, Tier::default(), cx)
+                agents.start_task(Cli::Agy, "Compare passes", page(), 1, Tier::default(), cx)
             })
             .expect("started");
         let claude = start(&agents, "Find a flight", cx);
@@ -12749,13 +12772,13 @@ mod tasks {
                 agents.conversation(agent, cx).unwrap().model
             })
         };
-        let groups = |codex_models: &str, claude_checked: bool| {
+        let groups = |agy_models: &str, claude_checked: bool| {
             let claude = crate::agents::provider::caps("claude").unwrap().assistant;
             let checked = if claude_checked { " (checked)" } else { "" };
             format!(
-                "{} (header), {claude}{checked}, {} (header), {codex_models}",
+                "{} (header), {claude}{checked}, {} (header), {agy_models}",
                 Cli::Claude.account_name(),
-                Cli::Codex.account_name()
+                Cli::Agy.account_name()
             )
         };
         assert!(
@@ -12767,14 +12790,17 @@ mod tasks {
             Some(groups("GPT A, GPT B", true)),
             "every ready assistant, Claude's own checked"
         );
-        assert!(model(&codex, cx).unwrap().3, "Codex's model opens its menu");
+        assert!(
+            model(&agy, cx).unwrap().3,
+            "Antigravity's model opens its menu"
+        );
         assert_eq!(
-            model(&codex, cx).unwrap().2,
+            model(&agy, cx).unwrap().2,
             "GPT A",
             "a default says its own model, never Default (Z54b)"
         );
         assert_eq!(
-            menu(&codex, cx),
+            menu(&agy, cx),
             Some(groups("GPT A (checked), GPT B", false))
         );
 
@@ -12784,31 +12810,27 @@ mod tasks {
                 agents.task_action(agent, TaskAction::PickModel(on, id.into()), cx)
             });
         };
-        pick(&codex, Cli::Codex, "gpt-b", cx);
-        assert_eq!(model(&codex, cx).unwrap().1, "GPT B");
+        pick(&agy, Cli::Agy, "gpt-b", cx);
+        assert_eq!(model(&agy, cx).unwrap().1, "GPT B");
+        assert_eq!(model(&agy, cx).unwrap().2, "GPT B", "the model's own word");
         assert_eq!(
-            model(&codex, cx).unwrap().2,
-            "GPT B",
-            "the model's own word"
-        );
-        assert_eq!(
-            menu(&codex, cx),
+            menu(&agy, cx),
             Some(groups("GPT A, GPT B (checked)", false))
         );
         let next_run = |agent: &str, cli, cx: &mut TestAppContext| {
             agents.read_with(cx, |agents, _| agents.launch_model(agent, cli))
         };
-        assert_eq!(next_run(&codex, Cli::Codex, cx).as_deref(), Some("gpt-b"));
-        pick(&codex, Cli::Codex, "gpt-z", cx);
-        assert_eq!(model(&codex, cx).unwrap().1, "GPT B");
+        assert_eq!(next_run(&agy, Cli::Agy, cx).as_deref(), Some("gpt-b"));
+        pick(&agy, Cli::Agy, "gpt-z", cx);
+        assert_eq!(model(&agy, cx).unwrap().1, "GPT B");
         let before = model(&claude, cx);
-        pick(&claude, Cli::Codex, "gpt-z", cx);
+        pick(&claude, Cli::Agy, "gpt-z", cx);
         assert_eq!(model(&claude, cx), before);
-        pick(&claude, Cli::Codex, "gpt-b", cx);
+        pick(&claude, Cli::Agy, "gpt-b", cx);
         let road = agents.read_with(cx, |agents, _| agents.task(&claude).unwrap().road.clone());
-        assert_eq!(road, Some(Cli::Codex.into()));
+        assert_eq!(road, Some(Cli::Agy.into()));
         assert_eq!(model(&claude, cx).unwrap().1, "GPT B");
-        assert_eq!(next_run(&claude, Cli::Codex, cx).as_deref(), Some("gpt-b"));
+        assert_eq!(next_run(&claude, Cli::Agy, cx).as_deref(), Some("gpt-b"));
     }
 
     fn claude_listed(configs: &Configs, agents: &Entity<Agents>, cx: &mut TestAppContext) {
@@ -12921,26 +12943,30 @@ mod tasks {
                 .map(|(id, name)| (id.to_string(), name.to_string()))
                 .collect()
         };
-        let codex = Models {
-            listed: named(&[("gpt-6-luna", "GPT-6-Luna"), ("gpt-6.1-sol", "GPT-6.1-Sol")]),
-            default_id: Some("gpt-6.1-sol".into()),
-            more: named(&[("gpt-5", "GPT-5")]),
+        let agy = Models {
+            listed: named(&[
+                ("gemini-4-neon", "Gemini 4 Neon"),
+                ("gemini-4-carbon", "Gemini 4 Carbon"),
+            ]),
+            default_id: Some("gemini-4-carbon".into()),
+            more: named(&[("gemini-3", "Gemini 3")]),
             ..Models::default()
         };
-        let (ids, items) = model_rows("", Cli::Codex.caps(), &codex, 0);
+        let (ids, items) = model_rows("", Cli::Agy.caps(), &agy, 0);
         assert_eq!(
             crate::menu::described(&items),
-            format!("GPT-6-Luna, GPT-6.1-Sol (checked), {MORE_MODELS} › GPT-5")
+            format!("Gemini 4 Neon, Gemini 4 Carbon (checked), {MORE_MODELS} › Gemini 3")
         );
         assert_eq!(
             ids,
-            [Some("gpt-6-luna"), Some(""), None, Some("gpt-5")].map(|id| id.map(String::from)),
+            [Some("gemini-4-neon"), Some(""), None, Some("gemini-3")]
+                .map(|id| id.map(String::from)),
             "the default's row picks no model, and More Models only opens its own"
         );
-        let blossom = crate::agents::provider::mark("codex").unwrap();
-        assert!(blossom.path.ends_with("openai-blossom.svg"));
+        let sparkles = crate::agents::provider::mark("agy").unwrap();
+        assert!(sparkles.path.ends_with("sparkles.svg"));
         for at in [0, 1, 3] {
-            assert_eq!(items[at].maker_mark, Some(blossom), "{}", items[at].title);
+            assert_eq!(items[at].maker_mark, Some(sparkles), "{}", items[at].title);
             assert_eq!(items[at].icon, None);
         }
         assert_eq!(items[3].parent, Some(2));
@@ -12950,16 +12976,16 @@ mod tasks {
         assert_eq!(
             spoken,
             [
-                "OpenAI GPT-6-Luna",
-                "OpenAI GPT-6.1-Sol",
-                "More OpenAI models",
-                "OpenAI GPT-5"
+                "Google Gemini 4 Neon",
+                "Google Gemini 4 Carbon",
+                "More Google models",
+                "Google Gemini 3"
             ]
         );
-        let (_, items) = model_rows("gpt-5", Cli::Codex.caps(), &codex, 0);
+        let (_, items) = model_rows("gemini-3", Cli::Agy.caps(), &agy, 0);
         assert_eq!(
             crate::menu::described(&items),
-            format!("GPT-6-Luna, GPT-6.1-Sol, {MORE_MODELS} › GPT-5 (checked)")
+            format!("Gemini 4 Neon, Gemini 4 Carbon, {MORE_MODELS} › Gemini 3 (checked)")
         );
         let claude = Models {
             listed: named(&[("opus", "Opus 5.5"), ("haiku", "Haiku 5.5")]),
@@ -12983,11 +13009,11 @@ mod tasks {
         assert_eq!(crate::menu::described(&items), "Claude Code (checked)");
         assert_eq!(ids, [Some(String::new())]);
         for (cli, models) in [
-            (Cli::Codex, &codex),
+            (Cli::Agy, &agy),
             (Cli::Claude, &claude),
             (Cli::Claude, &Models::default()),
         ] {
-            for chosen in ["", "gpt-5", "haiku"] {
+            for chosen in ["", "gemini-3", "haiku"] {
                 let (_, items) = model_rows(chosen, cli.caps(), models, 0);
                 for item in &items {
                     assert!(
@@ -13196,11 +13222,11 @@ mod tasks {
             for unlisted in ["Sonnet", "opus --verbose", "claude-sonnet", " sonnet"] {
                 agents.set_task_model(Cli::Claude, unlisted, cx);
             }
-            agents.set_task_model(Cli::Codex, "sonnet", cx);
+            agents.set_task_model(Cli::Agy, "sonnet", cx);
         });
         agents.read_with(cx, |agents, _| {
             assert_eq!(agents.task_model(Cli::Claude), "sonnet");
-            assert_eq!(agents.task_model(Cli::Codex), "");
+            assert_eq!(agents.task_model(Cli::Agy), "");
         });
         assert_eq!(
             model_menu(&agents, Cli::Claude, cx),
@@ -13226,7 +13252,7 @@ mod tasks {
             (Cli::Claude, Some("max")),
             (Cli::Claude, None),
             (Cli::Claude, Some("turbo")),
-            (Cli::Codex, Some("high")),
+            (Cli::Agy, Some("turbo")),
         ]
         .map(|(cli, effort)| {
             let agent = agents.update(cx, |agents, cx| {
@@ -13309,16 +13335,16 @@ mod tasks {
         agents.update(cx, |agents, cx| agents.set_threads(true, cx));
         claude_listed(&configs, &agents, cx);
         agents.update(cx, |agents, cx| {
-            agents.set_default_task_agent(Cli::Codex, cx);
+            agents.set_default_task_agent(Cli::Agy, cx);
             agents.set_task_model(Cli::Claude, "haiku", cx);
         });
         let again = super::agents(&browser, &configs, Some(path.clone()), cx);
         let saved = std::fs::read_to_string(&path).unwrap();
         again.update(cx, |agents, cx| agents.load(&saved, cx));
         again.read_with(cx, |agents, _| {
-            assert_eq!(agents.tasks.default, Some(Cli::Codex));
+            assert_eq!(agents.tasks.default, Some(Cli::Agy));
             assert_eq!(agents.task_model(Cli::Claude), "haiku");
-            assert_eq!(agents.task_model(Cli::Codex), "");
+            assert_eq!(agents.task_model(Cli::Agy), "");
         });
         std::fs::remove_dir_all(folder).unwrap();
     }
@@ -13384,7 +13410,6 @@ mod tasks {
             agents.set_new_thread_effort(1, Some("low"));
             agents.remember_start(1, Cli::Claude, Tier::Look, None, Some("max"));
             agents.remember_start(2, Cli::Claude, Tier::Look, None, Some("medium"));
-            agents.remember_start(1, Cli::Codex, Tier::Look, None, None);
         });
         let efforts = |agents: &Entity<Agents>, cx: &mut TestAppContext| {
             agents.read_with(cx, |agents, _| {
@@ -17182,6 +17207,7 @@ fn a_threads_hand_off_returns_at_once_and_an_outside_clients_waits() {
 
 #[cfg(unix)]
 mod boxed;
+mod chatgpt;
 mod composer_default;
 mod fenced;
 #[cfg(unix)]
@@ -17190,6 +17216,8 @@ mod folders;
 #[cfg(unix)]
 pub(crate) mod handed;
 mod holds;
+#[cfg(unix)]
+mod hooks;
 mod in_profiles;
 mod in_use;
 mod installs;
@@ -17204,6 +17232,7 @@ mod media_paused;
 #[cfg(unix)]
 mod not_our_tools;
 mod notes;
+mod offered;
 mod other_apps;
 mod page_log;
 mod paused;

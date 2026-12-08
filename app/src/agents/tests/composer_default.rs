@@ -52,7 +52,7 @@ fn same_in_either_order(
     cx: &mut TestAppContext,
 ) {
     let expected = Some(SharedString::from(expected.id()));
-    for order in [(Cli::Claude, Cli::Codex), (Cli::Codex, Cli::Claude)] {
+    for order in [(Cli::Claude, Cli::Agy), (Cli::Agy, Cli::Claude)] {
         let seen = named_as_they_sign_in(order, before, cx);
         assert_eq!(
             seen,
@@ -66,17 +66,17 @@ fn same_in_either_order(
 #[gpui::test]
 fn settings_pick_is_the_default_whoever_signs_in_first(cx: &mut TestAppContext) {
     let settings = |agents: &mut Agents| {
-        agents.remember_composer(1, Tier::default(), Some((Cli::Codex, String::new())))
+        agents.remember_composer(1, Tier::default(), Some((Cli::Agy, String::new())))
     };
-    same_in_either_order("Settings' pick", settings, Cli::Codex, cx);
+    same_in_either_order("Settings' pick", settings, Cli::Agy, cx);
 }
 
 #[gpui::test]
 fn the_last_started_is_the_default_whoever_signs_in_first(cx: &mut TestAppContext) {
     let started = |agents: &mut Agents| {
-        agents.remember_start(1, Cli::Codex, Tier::default(), Some(String::new()), None)
+        agents.remember_start(1, Cli::Agy, Tier::default(), Some(String::new()), None)
     };
-    same_in_either_order("the last started", started, Cli::Codex, cx);
+    same_in_either_order("the last started", started, Cli::Agy, cx);
 }
 
 #[gpui::test]
@@ -91,7 +91,7 @@ fn one_signed_out_starts_nothing_and_one_at_its_limit_gives_way(cx: &mut TestApp
     agents.update(cx, |agents, cx| agents.set_threads(true, cx));
     *configs.looked.lock().unwrap() = vec![
         found(Cli::Claude, Ready::SignedOut),
-        found(Cli::Codex, Ready::SignedIn),
+        found(Cli::Agy, Ready::SignedIn),
     ];
     agents.update(cx, |agents, cx| agents.look_for_task_agents(cx));
     cx.run_until_parked();
@@ -109,7 +109,7 @@ fn one_signed_out_starts_nothing_and_one_at_its_limit_gives_way(cx: &mut TestApp
     });
     *configs.looked.lock().unwrap() = vec![
         found(Cli::Claude, Ready::SignedIn),
-        found(Cli::Codex, Ready::SignedIn),
+        found(Cli::Agy, Ready::SignedIn),
     ];
     agents.update(cx, |agents, cx| {
         agents.look_for_task_agents(cx);
@@ -122,7 +122,7 @@ fn one_signed_out_starts_nothing_and_one_at_its_limit_gives_way(cx: &mut TestApp
             .insert(Cli::Claude, Some("at 4 PM".into()));
         let offered = offered(agents);
         let on = starts_on(&offered, None).map(|agent| agent.id.as_ref());
-        assert_eq!(on, Some("codex"), "one at its limit didn't give way");
+        assert_eq!(on, Some("agy"), "one at its limit didn't give way");
     });
 }
 
@@ -132,7 +132,7 @@ fn both_signed_in(cx: &mut TestAppContext) -> (Rc<Made>, Arc<Configs>, Entity<Ag
     agents.update(cx, |agents, cx| agents.set_threads(true, cx));
     *configs.looked.lock().unwrap() = vec![
         found(Cli::Claude, Ready::SignedIn),
-        found(Cli::Codex, Ready::SignedIn),
+        found(Cli::Agy, Ready::SignedIn),
     ];
     agents.update(cx, |agents, cx| agents.look_for_task_agents(cx));
     cx.run_until_parked();
@@ -149,21 +149,21 @@ fn named_now(agents: &Agents) -> Option<SharedString> {
 fn a_start_on_another_never_moves_settings_pick(cx: &mut TestAppContext) {
     let (_browser, _configs, agents) = both_signed_in(cx);
     agents.update(cx, |agents, _| {
-        agents.remember_start(1, Cli::Codex, Tier::default(), Some(String::new()), None);
+        agents.remember_start(1, Cli::Agy, Tier::default(), Some(String::new()), None);
         assert_eq!(
             named_now(agents).as_deref(),
-            Some("codex"),
+            Some("agy"),
             "no pick: the last started"
         );
         agents.remember_composer(1, Tier::default(), Some((Cli::Claude, String::new())));
-        agents.remember_start(1, Cli::Codex, Tier::default(), Some(String::new()), None);
+        agents.remember_start(1, Cli::Agy, Tier::default(), Some(String::new()), None);
         assert_eq!(
             named_now(agents).as_deref(),
             Some("claude"),
             "the start moved the pick"
         );
         agents.remember_composer(1, Tier::Look, Some((Cli::Claude, String::new())));
-        agents.remember_start(1, Cli::Codex, Tier::Look, Some(String::new()), None);
+        agents.remember_start(1, Cli::Agy, Tier::Look, Some(String::new()), None);
         assert_eq!(named_now(agents).as_deref(), Some("claude"));
     });
 }
@@ -177,7 +177,7 @@ fn the_pick_and_the_last_started_are_saved_apart(cx: &mut TestAppContext) {
     let agents = agents(&browser, &configs, Some(path.clone()), cx);
     agents.update(cx, |agents, _| {
         agents.remember_composer(1, Tier::default(), Some((Cli::Claude, "haiku".into())));
-        agents.remember_start(1, Cli::Codex, Tier::default(), Some(String::new()), None);
+        agents.remember_start(1, Cli::Agy, Tier::default(), Some(String::new()), None);
     });
     let saved = std::fs::read_to_string(&path).unwrap();
     let again = super::agents(&browser, &configs, Some(path.clone()), cx);
@@ -185,10 +185,10 @@ fn the_pick_and_the_last_started_are_saved_apart(cx: &mut TestAppContext) {
     again.read_with(cx, |agents, _| {
         let last = agents.composer_last(1);
         assert_eq!(last.pick, Some((Cli::Claude, "haiku".into())));
-        assert_eq!(last.started, Some((Cli::Codex, String::new())));
+        assert_eq!(last.started, Some((Cli::Agy, String::new())));
     });
     let old = json!({ "tasks": { "last": { "Default": {
-        "level": "look", "model": ["codex", ""], "effort": null
+        "level": "look", "model": ["agy", ""], "effort": null
     } } } })
     .to_string();
     let before = super::agents(&browser, &configs, None, cx);
@@ -196,8 +196,8 @@ fn the_pick_and_the_last_started_are_saved_apart(cx: &mut TestAppContext) {
     before.read_with(cx, |agents, _| {
         let last = agents.composer_last(1);
         assert_eq!(last.pick, None, "an old profile's model read as a pick");
-        assert_eq!(last.started, Some((Cli::Codex, String::new())));
-        assert_eq!(last.model(), Some(&(Cli::Codex, String::new())));
+        assert_eq!(last.started, Some((Cli::Agy, String::new())));
+        assert_eq!(last.model(), Some(&(Cli::Agy, String::new())));
     });
     std::fs::remove_dir_all(folder).unwrap();
 }

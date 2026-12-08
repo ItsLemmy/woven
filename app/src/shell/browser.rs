@@ -420,6 +420,10 @@ pub trait Browser {
     fn ad_blocking(&self) -> bool {
         false
     }
+    fn picks_ad_filters(&self) -> bool {
+        false
+    }
+    fn add_ad_filter(&self, _profile: u64, _site: &str, _selector: &str, _cx: &mut App) {}
     fn playready_needs(&self) -> super::PlayReady {
         super::PlayReady::None
     }

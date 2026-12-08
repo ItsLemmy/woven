@@ -6,6 +6,7 @@ use gpui::{
     FontWeight, KeyDownEvent, PathBuilder, Render, SharedString, Stateful, Subscription, Window,
     canvas, div, point, prelude::*, px, relative, rgba, svg,
 };
+use woven_agents::hooks::Event as HookEvent;
 use woven_agents::tier::Tier;
 use woven_primitives as wp;
 use woven_primitives::prelude::{Key, Primitive};
@@ -184,7 +185,7 @@ impl SettingsRoom {
                 "Default model & external tools",
                 STARTS,
             ],
-            SettingsRoom::Threads => &["Defaults", "Guardrails"],
+            SettingsRoom::Threads => &["Defaults", "Guardrails", HOOKS],
             SettingsRoom::ActivityLog => &["Activity"],
             SettingsRoom::BrowsingDev => &["Chrome & Navigation", "Developer Mode"],
             SettingsRoom::LinkRouting => &["Rules", "Links"],
@@ -202,6 +203,7 @@ impl SettingsRoom {
 
 const PROFILES: &str = "Profiles (cookies, logins & extensions)";
 const STARTS: &str = "New tasks start at";
+const HOOKS: &str = "Hooks";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct AppStarts {
@@ -235,6 +237,8 @@ impl AppStarts {
 }
 
 pub const LINK_ROUTING_INTRO: &str = "Route links clicked in other apps (Slack, Mail, Linear, Terminal) straight to the right Space.";
+
+pub const NOT_RUN: &str = "Hasn't run yet";
 
 pub const SELF_HOST_NOTE: &str = "Sign out to switch to a self-hosted sync server.";
 
@@ -446,15 +450,18 @@ prefs! {
     CodexStarts => (Providers, STARTS, "Codex", "Over MCP. A task's chip changes only that task.", "mcp app level tier access start session"),
     OtherAppStarts => (Providers, STARTS, "Another MCP app", "Over MCP. A task's chip changes only that task.", "mcp app level tier access start session"),
     CommandStarts => (Providers, STARTS, "Woven command", "Shared by every program that runs it in a terminal.", "cli terminal command level tier access start session"),
-    Threads => (Threads, "Defaults", "Let your threads use Woven", "Your own claude or codex CLI works in an Agent Space.", "assistant tasks"),
+    Threads => (Threads, "Defaults", "Let your threads use Woven", "Your own claude or agy CLI works in an Agent Space.", "assistant tasks"),
     ThreadAccess => (Threads, "Defaults", "Default access mode", "How much a new thread may do before it asks you.", "look work full tier level"),
     ReasoningEffort => (Threads, "Defaults", "Reasoning effort", "How long threads think before they act.", "thinking"),
     PrivateThreads => (Threads, "Defaults", "Allow starting threads in Private windows", "Off by default. Ephemeral logged-out thread; normal agents never see Private tabs.", "incognito"),
     SeeTabs => (Threads, "Defaults", "Let threads see your open tabs", "Titles and addresses only, so a thread can pick the right tab.", "titles"),
     NotifyMe => (Threads, "Defaults", "Notify me", "When a thread finishes or needs you.", "notifications alert"),
+    PageTools => (Threads, "Guardrails", "Use the tools a page offers", "Some sites describe their own actions to agents. Your access level still decides each one, and Look only uses none.", "webmcp model context site page tools"),
     Blocked => (Threads, "Guardrails", "Blocked sites", "", "fence bank off limits"),
     AddBlocked => (Threads, "Guardrails", "Block a site…", "", "fence bank off limits add"),
     Grants => (Threads, "Guardrails", "Remembered site permissions", "", "grants revoke allowed"),
+    Hooks => (Threads, HOOKS, "Run a command on agent events", "Gets WOVEN_EVENT, WOVEN_AGENT and WOVEN_TITLE, and the same as JSON on stdin; never a page's address. Agents can't see or change hooks.", "hooks command script shell notify event"),
+    AddHook => (Threads, HOOKS, "Add hook…", "", "hooks command script shell add"),
     LinkPeek => (BrowsingDev, "Chrome & Navigation", "Link Peek (⇧Click)", "Preview links in an overlay card without losing your place.", "preview shift click"),
     DragToSplit => (BrowsingDev, "Chrome & Navigation", "Split View", "Drag a tab past the sidebar to open it side by side.", "side by side"),
     AddressPill => (BrowsingDev, "Chrome & Navigation", "Address pill", "Smart tucks the top URL pill into a notch when a site's navbar sits under it.", "url smart minimal top tuck notch"),
@@ -548,6 +555,7 @@ pub struct Preferences {
     pub default_model: usize,
     pub effort: Effort,
     pub see_tabs: bool,
+    pub page_tools: bool,
     pub notify: Notify,
     pub private_threads: bool,
     pub sidebar: Sidebar,
@@ -597,6 +605,7 @@ impl Default for Preferences {
             default_model: 0,
             effort: Effort::default(),
             see_tabs: true,
+            page_tools: true,
             notify: Notify::NeedsMe,
             private_threads: false,
             sidebar: Sidebar::AutoHide,
@@ -621,14 +630,16 @@ pub enum SiteList {
     DeveloperMode,
     SystemEngine,
     Zoom,
+    Filters,
 }
 
 impl SiteList {
-    pub const ALL: [SiteList; 4] = [
+    pub const ALL: [SiteList; 5] = [
         SiteList::AppOpens,
         SiteList::DeveloperMode,
         SiteList::SystemEngine,
         SiteList::Zoom,
+        SiteList::Filters,
     ];
 
     pub fn of(pref: Pref) -> Option<SiteList> {
@@ -641,6 +652,7 @@ impl SiteList {
             SiteList::DeveloperMode => Pref::DeveloperSites,
             SiteList::SystemEngine => Pref::EngineSites,
             SiteList::Zoom => Pref::ZoomedSites,
+            SiteList::Filters => Pref::MyFilters,
         }
     }
 
@@ -665,6 +677,7 @@ pub struct SiteLists {
     pub developer_mode: Vec<ListedSite>,
     pub system_engine: Vec<ListedSite>,
     pub zoom: Vec<ListedSite>,
+    pub filters: Vec<ListedSite>,
 }
 
 impl SiteLists {
@@ -674,6 +687,7 @@ impl SiteLists {
             SiteList::DeveloperMode => &self.developer_mode,
             SiteList::SystemEngine => &self.system_engine,
             SiteList::Zoom => &self.zoom,
+            SiteList::Filters => &self.filters,
         }
     }
 
@@ -683,6 +697,7 @@ impl SiteLists {
             SiteList::DeveloperMode => &mut self.developer_mode,
             SiteList::SystemEngine => &mut self.system_engine,
             SiteList::Zoom => &mut self.zoom,
+            SiteList::Filters => &mut self.filters,
         }
     }
 }
@@ -724,10 +739,18 @@ pub struct Provider {
     pub connected: bool,
     pub busy: bool,
     pub status: Arc<str>,
+    pub by: Option<&'static str>,
+    pub glyph: Option<(&'static str, f32)>,
+    pub signs_in: Option<&'static str>,
 }
 
 impl Provider {
     pub fn maker(&self) -> Option<(&'static str, u32)> {
+        match self.by {
+            Some("Anthropic") => return Some(("Anthropic", 0xD97757FF)),
+            Some("OpenAI") => return Some(("OpenAI", 0x10A37FFF)),
+            _ => {}
+        }
         match &*self.name {
             "Claude" => Some(("Anthropic", 0xD97757FF)),
             "Codex" => Some(("OpenAI", 0x10A37FFF)),
@@ -736,6 +759,9 @@ impl Provider {
     }
 
     pub fn mark(&self) -> Option<(&'static str, f32)> {
+        if self.glyph.is_some() {
+            return self.glyph;
+        }
         match &*self.name {
             "Claude" => Some(("makers/claude-spark.svg", 15.)),
             "Codex" => Some(("makers/openai-blossom.svg", 26.)),
@@ -761,9 +787,24 @@ impl Provider {
     pub fn action(&self) -> &'static str {
         match (self.busy, self.connected) {
             (true, _) => "Cancel",
+            (false, true) if self.signs_in.is_some() => "Sign Out",
             (false, true) => "Disconnect",
-            (false, false) => "Connect",
+            (false, false) => self.signs_in.unwrap_or("Connect"),
         }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct HookRow {
+    pub id: u64,
+    pub event: HookEvent,
+    pub command: Arc<str>,
+    pub status: Arc<str>,
+}
+
+impl HookRow {
+    pub fn cue(&self) -> String {
+        format!("{} · {}", self.event.label(), self.status)
     }
 }
 
@@ -802,6 +843,11 @@ pub enum Change {
         key: Arc<str>,
     },
     LinkRules,
+    AddHook {
+        event: HookEvent,
+        command: Arc<str>,
+    },
+    RemoveHook(u64),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -840,6 +886,8 @@ pub struct SettingsState {
     pub is_default: bool,
     pub account: Option<Arc<str>>,
     pub link_rules: Vec<LinkRule>,
+    pub hooks: Vec<HookRow>,
+    hook_event: HookEvent,
     pub about: AboutInfo,
     pub window_buttons_optional: bool,
 }
@@ -884,6 +932,8 @@ impl SettingsState {
             is_default: false,
             account: None,
             link_rules: Vec::new(),
+            hooks: Vec::new(),
+            hook_event: HookEvent::default(),
             about,
             window_buttons_optional: cfg!(target_os = "linux"),
         }
@@ -1002,11 +1052,9 @@ impl SettingsState {
         match pref {
             Pref::RecoveryWords | Pref::DeleteAccount => signed_in,
             Pref::SyncServer => !signed_in,
-            Pref::Devices
-            | Pref::ShieldExceptions
-            | Pref::MyFilters
-            | Pref::DeveloperMode
-            | Pref::InstallCli => false,
+            Pref::Devices | Pref::ShieldExceptions | Pref::DeveloperMode | Pref::InstallCli => {
+                false
+            }
             Pref::ThreadAccess
             | Pref::ReasoningEffort
             | Pref::SeeTabs
@@ -1028,6 +1076,7 @@ impl SettingsState {
     pub fn listed(&self, pref: Pref) -> bool {
         match pref {
             Pref::AddBlocked => self.managing == Some(Pref::Blocked),
+            Pref::AddHook => matches!(self.draft, Some((Pref::AddHook, _))),
             Pref::CheckNow => false,
             _ => self.shown(pref),
         }
@@ -1060,6 +1109,7 @@ impl SettingsState {
             Pref::Mcp => p.mcp,
             Pref::Threads => p.threads,
             Pref::SeeTabs => p.see_tabs,
+            Pref::PageTools => p.page_tools,
             Pref::PrivateThreads => p.private_threads,
             Pref::LinkPeek => p.link_peek,
             Pref::DragToSplit => p.drag_to_split,
@@ -1099,6 +1149,7 @@ impl SettingsState {
             Pref::Mcp => &mut p.mcp,
             Pref::Threads => &mut p.threads,
             Pref::SeeTabs => &mut p.see_tabs,
+            Pref::PageTools => &mut p.page_tools,
             Pref::PrivateThreads => &mut p.private_threads,
             Pref::LinkPeek => &mut p.link_peek,
             Pref::DragToSplit => &mut p.drag_to_split,
@@ -1191,11 +1242,15 @@ impl SettingsState {
             | Pref::ZoomedSites
             | Pref::AppOpens
             | Pref::EngineSites
+            | Pref::MyFilters
             | Pref::DeveloperSites => match self.managing == Some(pref) {
                 true => Control::Button("Done"),
                 false => Control::Button("Manage ›"),
             },
-            Pref::AddBlocked | Pref::AddLinkRule | Pref::AddProvider => Control::Add,
+            Pref::Hooks => Control::Button("Add hook…"),
+            Pref::AddBlocked | Pref::AddLinkRule | Pref::AddProvider | Pref::AddHook => {
+                Control::Add
+            }
             Pref::CopyConfig => Control::Buttons(vec![
                 ("Copy MCP config", Pref::CopyConfig),
                 ("Install CLI", Pref::InstallCli),
@@ -1231,8 +1286,8 @@ impl SettingsState {
                 })
                 .collect();
             let sites = few(shown.iter().map(String::as_str).collect());
-            return Some(match self.profiles.len() {
-                1 => sites,
+            return Some(match (self.profiles.len(), list) {
+                (1, _) | (_, SiteList::Filters) => sites,
                 _ => format!("{}: {sites}", self.scope().name),
             });
         }
@@ -1381,12 +1436,37 @@ impl SettingsState {
         let change = match pref {
             Pref::AddBlocked => self.block(&text),
             Pref::AddLinkRule => self.add_rule(&text, self.front),
+            Pref::AddHook => self.add_hook(&text),
             _ => None,
         };
         if change.is_none() {
             self.draft = Some((pref, text));
         }
         change
+    }
+
+    pub fn hook_event(&self) -> HookEvent {
+        self.hook_event
+    }
+
+    pub fn next_hook_event(&mut self) {
+        self.hook_event = self.hook_event.next();
+    }
+
+    pub fn add_hook(&mut self, typed: &str) -> Option<Change> {
+        let command: Arc<str> = woven_agents::hooks::command_of(typed)?.into();
+        let event = self.hook_event;
+        self.hooks.push(HookRow {
+            id: 0,
+            event,
+            command: command.clone(),
+            status: NOT_RUN.into(),
+        });
+        Some(Change::AddHook { event, command })
+    }
+
+    pub fn remove_hook(&mut self, at: usize) -> Option<Change> {
+        (at < self.hooks.len()).then(|| Change::RemoveHook(self.hooks.remove(at).id))
     }
 
     pub fn revoke(&mut self, at: usize) -> Option<Change> {
@@ -1675,6 +1755,7 @@ impl SettingsView {
                 return self.update_state(cx, |s| s.begin(pref));
             }
             Pref::Blocked | Pref::Grants => return self.update_state(cx, |s| s.manage(pref)),
+            Pref::Hooks => return self.update_state(cx, |s| s.begin(Pref::AddHook)),
             _ if SiteList::of(pref).is_some() => {
                 return self.update_state(cx, |s| s.manage(pref));
             }
@@ -1983,6 +2064,18 @@ impl SettingsView {
             .text_size(px(12.5))
             .text_color(rgba(theme.ink))
             .children(self.typing_at(Typing::Draft(pref)));
+        let event = (pref == Pref::AddHook).then(|| {
+            dropdown(
+                theme,
+                "woven-hook-event",
+                self.state.hook_event().label(),
+                Icon::ChevronDown,
+                CONTROL,
+            )
+            .on_press(self.listener(cx, |view, cx| {
+                view.update_state(cx, SettingsState::next_hook_event)
+            }))
+        });
         div()
             .id(("woven-draft", pref as usize))
             .w_full()
@@ -1991,6 +2084,7 @@ impl SettingsView {
             .flex()
             .items_center()
             .gap(px(ROW_GAP))
+            .children(event)
             .child(field)
             .child(
                 div()
@@ -2165,12 +2259,39 @@ impl SettingsView {
         rows
     }
 
+    fn hook_rows(&self, theme: &'static Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut rows = Vec::new();
+        for (at, hook) in self.state.hooks.iter().enumerate() {
+            let remove = button(theme, ("woven-hook-remove", at), "Remove", false).on_press(
+                self.listener(cx, move |view, cx| {
+                    let change = view.state.remove_hook(at);
+                    view.apply(change, cx);
+                }),
+            );
+            rows.push(
+                setting_row(
+                    theme,
+                    ("woven-hook", at),
+                    hook.command.to_string(),
+                    Some(hook.cue()),
+                    None,
+                    Some(remove.into_any_element()),
+                )
+                .into_any_element(),
+            );
+        }
+        rows
+    }
+
     fn managed_rows(
         &self,
         theme: &'static Theme,
         pref: Pref,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
+        if pref == Pref::Hooks {
+            return self.hook_rows(theme, cx);
+        }
         if self.state.managing() != Some(pref) {
             return Vec::new();
         }
@@ -2534,6 +2655,7 @@ const ACTIVITY_HINT: &str = "Filter by domain, thread, or action…";
 fn draft_words(pref: Pref) -> (&'static str, &'static str) {
     match pref {
         Pref::AddLinkRule => ("github.com", "Add"),
+        Pref::AddHook => ("~/bin/on-agent-event.sh", "Add"),
         _ => ("bank.example", "Block"),
     }
 }
@@ -3114,6 +3236,7 @@ mod tests {
             Pref::AddProvider,
             Pref::AddBlocked,
             Pref::AddLinkRule,
+            Pref::AddHook,
             Pref::CheckNow,
         ];
         for pref in Pref::ALL.iter().copied().filter(|pref| state.shown(*pref)) {
@@ -3288,6 +3411,17 @@ mod tests {
             (&*provider.cue(), provider.action()),
             ("Not connected", "Connect")
         );
+        let account = Provider {
+            name: "Elsewhere".into(),
+            signs_in: Some("Continue with Elsewhere"),
+            ..Provider::default()
+        };
+        assert_eq!(account.action(), "Continue with Elsewhere");
+        let account = Provider {
+            connected: true,
+            ..account
+        };
+        assert_eq!(account.action(), "Sign Out");
         provider.busy = true;
         provider.status = "Signing in…".into();
         assert_eq!(
@@ -3764,6 +3898,136 @@ mod tests {
         assert!(drawn("bank.example", &view, cx) && drawn("Remove", &view, cx));
     }
 
+    fn hook(id: u64, event: HookEvent, command: &str, status: &str) -> HookRow {
+        HookRow {
+            id,
+            event,
+            command: command.into(),
+            status: status.into(),
+        }
+    }
+
+    #[test]
+    fn hooks_sit_in_threads_and_their_cue_names_what_a_hook_gets() {
+        use woven_agents::hooks::{ENV_AGENT, ENV_EVENT, ENV_TITLE};
+        let state = state();
+        assert_eq!(Pref::Hooks.room(), SettingsRoom::Threads);
+        assert_eq!(SettingsRoom::Threads.category(), Some(Category::Agents));
+        assert_eq!(
+            state.prefs_in(SettingsRoom::Threads, HOOKS),
+            [Pref::Hooks],
+            "Add hook rests until it's pressed"
+        );
+        let cue = state.cue(Pref::Hooks).unwrap();
+        for named in [
+            ENV_EVENT,
+            ENV_AGENT,
+            ENV_TITLE,
+            "JSON on stdin",
+            "never a page's address",
+        ] {
+            assert!(cue.contains(named), "{cue}");
+        }
+        assert!(cue.contains("Agents can't see or change hooks"), "{cue}");
+        assert_eq!(state.get(Pref::Hooks), Control::Button("Add hook…"));
+        assert_eq!(state.results(), None);
+        let mut state = state;
+        state.search("hook");
+        assert_eq!(state.results(), Some(vec![Pref::Hooks, Pref::AddHook]));
+    }
+
+    #[test]
+    fn adding_a_hook_picks_its_event_and_types_its_command() {
+        let mut state = state();
+        state.begin(Pref::AddHook);
+        assert_eq!(state.room, SettingsRoom::Threads);
+        assert!(state.listed(Pref::AddHook));
+        assert_eq!(state.hook_event(), HookEvent::TaskEnded);
+        state.next_hook_event();
+        assert_eq!(state.hook_event(), HookEvent::AgentAsked);
+        state.type_text("   ");
+        assert_eq!(
+            state.commit(),
+            None,
+            "an empty command keeps the draft open"
+        );
+        assert!(state.draft().is_some());
+        state.retype("  ~/bin/ping.sh ");
+        assert_eq!(
+            state.commit(),
+            Some(Change::AddHook {
+                event: HookEvent::AgentAsked,
+                command: "~/bin/ping.sh".into(),
+            })
+        );
+        assert_eq!(state.draft(), None);
+        assert!(!state.listed(Pref::AddHook));
+        assert_eq!(
+            state.hooks,
+            [hook(0, HookEvent::AgentAsked, "~/bin/ping.sh", NOT_RUN)]
+        );
+        assert_eq!(state.hooks[0].cue(), "An agent asks you · Hasn't run yet");
+        state.begin(Pref::AddHook);
+        assert_eq!(state.hook_event(), HookEvent::AgentAsked, "the event stays");
+        assert_eq!(state.escape(), None);
+        assert_eq!(state.draft(), None);
+    }
+
+    #[test]
+    fn removing_a_hook_names_it_by_id() {
+        let mut state = state();
+        state.hooks = vec![
+            hook(4, HookEvent::TaskEnded, "say done", "Last ran 2 min ago"),
+            hook(
+                7,
+                HookEvent::TabHanded,
+                "false",
+                "Failed just now: it exited with 1",
+            ),
+        ];
+        assert_eq!(state.remove_hook(1), Some(Change::RemoveHook(7)));
+        assert_eq!(state.remove_hook(1), None);
+        assert_eq!(state.remove_hook(0), Some(Change::RemoveHook(4)));
+        assert!(state.hooks.is_empty());
+    }
+
+    #[gpui::test]
+    fn each_hook_shows_its_command_and_status_with_remove(cx: &mut TestAppContext) {
+        let (view, host, cx) = open(cx);
+        view.update(cx, |view, cx| {
+            view.update_state(cx, |state| {
+                state.hooks = vec![hook(
+                    3,
+                    HookEvent::TabHanded,
+                    "say handed",
+                    "Failed 2 min ago: it ran over 10 s",
+                )]
+            })
+        });
+        open_room(SettingsRoom::Threads, &view, cx);
+        assert!(drawn("Run a command on agent events", &view, cx));
+        assert!(drawn("Add hook…", &view, cx));
+        assert!(drawn("say handed", &view, cx) && drawn("Remove", &view, cx));
+        assert!(!drawn("+ Add hook…", &view, cx));
+        view.update(cx, |view, cx| view.press(Pref::Hooks, cx));
+        assert!(drawn("Add", &view, cx) && drawn("Cancel", &view, cx));
+        cx.simulate_keystrokes("n o t i f y enter");
+        assert_eq!(
+            *host.changes.borrow(),
+            [Change::AddHook {
+                event: HookEvent::TaskEnded,
+                command: "notify".into(),
+            }]
+        );
+        assert!(drawn("notify", &view, cx));
+        view.update(cx, |view, cx| {
+            let change = view.state.remove_hook(0);
+            view.apply(change, cx)
+        });
+        assert_eq!(host.changes.borrow().last(), Some(&Change::RemoveHook(3)));
+        assert!(!drawn("say handed", &view, cx) && drawn("notify", &view, cx));
+    }
+
     fn listed(site: &str, cue: &str) -> ListedSite {
         ListedSite {
             site: site.into(),
@@ -3783,6 +4047,7 @@ mod tests {
                     developer_mode: vec![listed("localhost", "")],
                     system_engine: vec![listed("tv.example", "")],
                     zoom: vec![listed("news.example", "125%")],
+                    filters: vec![listed("news.example##.promo", "")],
                 };
             })
         });

@@ -263,6 +263,8 @@ fn every_pref_routes_somewhere_real() {
             Pref::AddBlocked,
             Pref::Grants,
             Pref::AddLinkRule,
+            Pref::Hooks,
+            Pref::AddHook,
             Pref::ZoomedSites,
             Pref::AppOpens,
             Pref::EngineSites,
@@ -630,6 +632,7 @@ fn granted() -> Live {
         developer_mode: plain_sites("localhost\n127.0.0.1\nstaging.example\n"),
         system_engine: plain_sites("tv.example"),
         zoom: zoomed_sites("docs.example\t90\nnews.example\t125"),
+        filters: plain_sites("news.example##.promo\nexample.com###ad"),
     };
     live
 }
@@ -679,6 +682,7 @@ fn each_profile_shows_its_own_lists_in_the_rooms_that_own_them() {
         (SiteList::AppOpens, SettingsRoom::PrivacyPasswords, 1),
         (SiteList::SystemEngine, SettingsRoom::BrowsingDev, 1),
         (SiteList::DeveloperMode, SettingsRoom::BrowsingDev, 3),
+        (SiteList::Filters, SettingsRoom::PrivacyPasswords, 2),
     ] {
         let pref = list.pref();
         assert_eq!(pref.room(), room, "{list:?}");
@@ -709,6 +713,7 @@ fn taking_a_grant_back_reaches_the_core_for_its_profile() {
         (SiteList::DeveloperMode, 2, "staging.example"),
         (SiteList::SystemEngine, 0, "tv.example"),
         (SiteList::Zoom, 1, "news.example"),
+        (SiteList::Filters, 1, "example.com###ad"),
     ];
     for (list, at, key) in cases {
         let before = state.listed_sites(list).len();
@@ -875,5 +880,75 @@ fn an_engine_without_cookie_notices_offers_no_switch() {
     assert_eq!(
         pref_effect(Pref::HideCookieNotices, &state),
         Effect::Kept(Pref::HideCookieNotices)
+    );
+}
+
+#[test]
+fn my_filters_lists_each_rule_with_no_profile_name_and_is_gone_when_empty() {
+    use woven_ui::settings::Control;
+    let mut state = build_settings_snapshot(&granted());
+    assert!(state.shown(Pref::MyFilters));
+    assert_eq!(state.get(Pref::MyFilters), Control::Button("Manage ›"));
+    assert_eq!(
+        state.cue(Pref::MyFilters).as_deref(),
+        Some("news.example##.promo, example.com###ad"),
+        "filters reach every profile, so the cue names none"
+    );
+    assert!(
+        state
+            .prefs_in(SettingsRoom::PrivacyPasswords, "Privacy")
+            .contains(&Pref::MyFilters)
+    );
+    assert!(state.ungrant(SiteList::Filters, 0).is_some());
+    assert!(state.ungrant(SiteList::Filters, 0).is_some());
+    assert!(!state.shown(Pref::MyFilters), "no filters, no row");
+    assert_eq!(state.ungrant(SiteList::Filters, 0), None);
+}
+
+#[test]
+fn a_hook_shows_whether_and_when_it_last_ran_and_routes_to_agents() {
+    use crate::agents::hooks::{Hook, HookEvent, Last};
+    let now = SystemTime::now();
+    let hook = |last, running| Hook {
+        id: 5,
+        event: HookEvent::TaskEnded,
+        command: "say done".into(),
+        last,
+        running,
+    };
+    let failed = Last::Failed(now - Duration::from_secs(120), "it exited with 3".into());
+    let rows = [
+        (hook(None, 0), NOT_RUN),
+        (hook(Some(Last::Ran(now)), 0), "Last ran just now"),
+        (
+            hook(Some(failed.clone()), 0),
+            "Failed 2 min ago: it exited with 3",
+        ),
+        (hook(Some(failed), 1), "Running…"),
+    ];
+    for (hook, status) in rows {
+        let row = hook_row(&hook, now);
+        assert_eq!(
+            (row.id, &*row.command, &*row.status),
+            (5, "say done", status)
+        );
+        assert_eq!(row.cue(), format!("A thread ends · {status}"));
+    }
+    let state = build_settings_snapshot(&live());
+    let event = HookEvent::TabHanded;
+    let command: Arc<str> = "say handed".into();
+    assert_eq!(
+        changed(
+            &state,
+            Change::AddHook {
+                event,
+                command: command.clone()
+            }
+        ),
+        Effect::Agents(AgentEdit::AddHook(event, command))
+    );
+    assert_eq!(
+        changed(&state, Change::RemoveHook(5)),
+        Effect::Agents(AgentEdit::RemoveHook(5))
     );
 }
