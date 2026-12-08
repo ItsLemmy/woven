@@ -34,14 +34,20 @@ pub(crate) fn blocking_engine() -> Option<Option<Arc<ad_block::Engine>>> {
 static CACHE: OnceLock<PathBuf> = OnceLock::new();
 
 pub(crate) fn keep_cache_in(args: &[CString]) {
-    let folder =
-        (args.iter().rev()).find_map(|arg| arg.to_str().ok()?.strip_prefix("--user-data-dir="));
+    let args: Vec<&str> = args.iter().filter_map(|arg| arg.to_str().ok()).collect();
+    let folder = (args.iter().rev()).find_map(|arg| arg.strip_prefix("--user-data-dir="));
     if let Some(folder) = folder {
-        _ = CACHE.set(PathBuf::from(folder).join("Ad Blocking"));
+        let cache = PathBuf::from(folder).join("Ad Blocking");
+        ad_block_lists::prepare(&cache, &PathBuf::from(folder).join("Spaces.json"), &args);
+        _ = CACHE.set(cache);
     }
 }
 
-fn text(text: *const c_char) -> String {
+pub(crate) fn use_setup(setup: Setup) {
+    BLOCKER.use_setup(setup, CACHE.get().cloned());
+}
+
+pub(crate) fn text(text: *const c_char) -> String {
     match text.is_null() {
         true => String::new(),
         false => unsafe { CStr::from_ptr(text) }
@@ -64,7 +70,7 @@ pub(crate) unsafe extern "C" fn ad_block_use(
             .collect(),
         filters: text(filters),
     };
-    BLOCKER.use_setup(setup, CACHE.get().cloned());
+    use_setup(setup);
 }
 
 pub(crate) unsafe extern "C" fn ad_block_request(
@@ -116,7 +122,7 @@ pub(crate) unsafe extern "C" fn ad_block_response(
     }
 }
 
-fn write_out(answer: &str, write: bc::bc_writer, out: *mut c_void) {
+pub(crate) fn write_out(answer: &str, write: bc::bc_writer, out: *mut c_void) {
     if let Some(write) = write {
         unsafe { write(out, answer.as_ptr().cast(), answer.len()) };
     }
@@ -128,6 +134,7 @@ pub(crate) unsafe extern "C" fn ad_block_page(
     write: bc::bc_writer,
     out: *mut c_void,
 ) {
+    ad_block_lists::page_started();
     if let Some(engine) = BLOCKER.engine() {
         write_out(&ad_block::page(&engine, &text(url)), write, out);
     }
