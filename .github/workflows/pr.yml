@@ -264,8 +264,16 @@ jobs:
           done
           [ -n "$run" ] || full "No Engine on Linux run has packed the core's headers for Chromium ${name#engine-linux-core-}."
           git fetch -q --depth=1 --no-tags origin "$sha" || full "The pack's commit, $sha, can't be fetched."
-          changed=$(git diff --name-only "$sha" HEAD | grep -E \
-            '^engine/(pins\.ini|args\.gn|tree\.sh|check-linux\.sh|linux/|patches/ungoogled-chromium-portablelinux/)|^(core|engine/patches)/(.*/)?([^/]*\.(mojom|proto|pdl|idl|json5|gni?)|BUILD\.gn)$' || true)
+          paths=$(git diff --name-only "$sha" HEAD)
+          changed=$(echo "$paths" | grep -E \
+            '^engine/(pins\.ini|args\.gn|tree\.sh|check-linux\.sh|linux/|patches/ungoogled-chromium-portablelinux/)|^(core|engine/patches)/(.*/)?[^/]*\.(mojom|proto|pdl|idl|json5|gni?)$|^engine/patches/(.*/)?BUILD\.gn$' || true)
+          # A core BUILD.gn that only adds or drops plain .cc/.h sources leaves the pack as good as
+          # it was: the check compiles a new file with the core's flags and notes a dropped one.
+          for gn in $(echo "$paths" | grep -E '^core/(.*/)?BUILD\.gn$' || true); do
+            git diff -U0 "$sha" HEAD -- "$gn" | python3 -I engine/core_syntax.py plain-sources ||
+              changed+=$'\n'"$gn"
+          done
+          changed=$(echo "$changed" | sed '/^$/d')
           [ -z "$changed" ] || full "Since the pack's commit, $sha, this changes what the pack can't follow: $(echo "$changed" | tr '\n' ' ')"
           printf 'run=%s\nname=%s\nsha=%s\n' "$run" "$name" "$sha" >> "$GITHUB_OUTPUT"
           echo "Checking against run $run's $name, built at $sha." | tee -a "$GITHUB_STEP_SUMMARY"
