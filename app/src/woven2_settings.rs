@@ -277,6 +277,7 @@ pub struct LiveProfile {
     pub save_passwords: bool,
     pub save_addresses: bool,
     pub save_payments: bool,
+    pub saved_logins: bool,
     pub blocked: Vec<Arc<str>>,
     pub sensitive: Vec<Arc<str>>,
     pub lists: SiteLists,
@@ -484,7 +485,7 @@ pub fn build_settings_snapshot(live: &Live) -> SettingsState {
             name: profile.name.clone(),
             prefs: ProfilePrefs {
                 save_passwords: profile.save_passwords,
-                agent_autofill: false,
+                agent_autofill: profile.saved_logins,
                 save_addresses: profile.save_addresses,
                 save_payments: profile.save_payments,
                 blocked: profile.blocked.clone(),
@@ -633,6 +634,7 @@ pub enum AgentEdit {
     Unmark { profile: Arc<str>, site: Arc<str> },
     AddHook(agents::hooks::HookEvent, Arc<str>),
     RemoveHook(u64),
+    SavedLogins { profile: Arc<str>, on: bool },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -706,6 +708,10 @@ fn profile_switch(state: &SettingsState, profile: &Arc<str>, pref: Pref) -> Effe
         Pref::SavePasswords => (Saving::Passwords, prefs.save_passwords),
         Pref::SaveAddresses => (Saving::Addresses, prefs.save_addresses),
         Pref::SavePayments => (Saving::Payments, prefs.save_payments),
+        Pref::AgentAutofill => {
+            let (profile, on) = (profile.clone(), prefs.agent_autofill);
+            return Effect::Agents(AgentEdit::SavedLogins { profile, on });
+        }
         _ => return Effect::Kept(pref),
     };
     Effect::Saving(profile.clone(), saving, on)
@@ -1008,6 +1014,14 @@ fn ungrant(services: &Services, profile: &str, list: SiteList, key: &str, cx: &m
     }
 }
 
+fn saved_logins_for(profile: &str, cx: &App) -> bool {
+    let Some(agents) = agents::global(cx) else {
+        return false;
+    };
+    let agents = agents.read(cx);
+    (agents.folder_named(profile)).is_some_and(|folder| agents.saved_logins(&folder))
+}
+
 fn listed_for(profile: &str, cx: &App) -> (Vec<Arc<str>>, Vec<Arc<str>>) {
     let Some(agents) = agents::global(cx) else {
         return Default::default();
@@ -1191,6 +1205,7 @@ pub fn gather(services: &Services, cx: &App) -> Live {
         profiles: (profiles.into_iter())
             .map(|(id, name)| {
                 let (blocked, sensitive) = listed_for(&name, cx);
+                let saved_logins = saved_logins_for(&name, cx);
                 LiveProfile {
                     name: name.into(),
                     blocked,
@@ -1199,6 +1214,7 @@ pub fn gather(services: &Services, cx: &App) -> Live {
                     save_passwords: offers_to_save(id, Saving::Passwords),
                     save_addresses: offers_to_save(id, Saving::Addresses),
                     save_payments: offers_to_save(id, Saving::Payments),
+                    saved_logins,
                 }
             })
             .collect(),
@@ -1252,6 +1268,11 @@ fn edit_agents(edit: AgentEdit, cx: &mut App) {
         AgentEdit::Unmark { profile, site } => {
             if let Some(folder) = agents.folder_named(&profile) {
                 agents.mark_sensitive(&folder, &site, false, cx);
+            }
+        }
+        AgentEdit::SavedLogins { profile, on } => {
+            if let Some(folder) = agents.folder_named(&profile) {
+                agents.set_saved_logins(&folder, on, cx);
             }
         }
     });

@@ -408,6 +408,7 @@ fn the_server_answers_what_needs_no_browser() {
             "run_steps",
             "upload",
             "hand_off",
+            "sign_in",
             "ask_for_tab",
             "give_tab_to_user",
             "pin_tab",

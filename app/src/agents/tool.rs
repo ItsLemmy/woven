@@ -9,6 +9,7 @@ use super::{Agents, Call, Refused, ToolResult, is_task, task, tools};
 mod offered;
 mod own;
 mod page;
+mod sign_in;
 mod tabs;
 pub(super) mod wait;
 
@@ -51,6 +52,7 @@ pub(super) fn named(tool: &str, task: bool) -> Option<Runs> {
         | "screenshot" | "click_at" | "type_at" | "drag" => Agents::run_tool::<PageTool>,
         "run_steps" => Agents::run_tool::<RunSteps>,
         "upload" => Agents::run_tool::<Upload>,
+        tools::SIGN_IN => Agents::run_tool::<sign_in::SignIn>,
         #[cfg(unix)]
         "read_file" => Agents::run_tool::<ReadFile>,
         "hand_off" => Agents::run_tool::<HandOff>,

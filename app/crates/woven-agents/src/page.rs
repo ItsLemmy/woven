@@ -159,6 +159,13 @@ impl Refs {
         self.by_ref.get(self.by_node.get(&node)?)
     }
 
+    pub fn password_field(&self) -> Option<i64> {
+        (self.by_ref.iter())
+            .filter(|(_, element)| element.password && element.node >> 32 == 0)
+            .max_by_key(|(number, _)| **number)
+            .map(|(_, element)| element.node)
+    }
+
     fn forget_after(&mut self, last: u32) {
         self.by_node.retain(|_, number| *number <= last);
         self.by_ref.retain(|number, _| *number <= last);
@@ -1405,6 +1412,29 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_sign_in_takes_the_newest_password_field_of_the_main_frame() {
+        let field = |node: i64, password: bool| Element {
+            node,
+            role: "textbox".into(),
+            name: "Password".into(),
+            password,
+            form: None,
+            secret: None,
+            card: None,
+            autofilled: None,
+        };
+        let mut refs = Refs::default();
+        assert_eq!(refs.password_field(), None);
+        refs.name(field(4, false));
+        assert_eq!(refs.password_field(), None, "no password field");
+        refs.name(field(7, true));
+        refs.name(field((1 << 32) | 9, true));
+        assert_eq!(refs.password_field(), Some(7), "never a subframe's");
+        refs.name(field(12, true));
+        assert_eq!(refs.password_field(), Some(12));
+    }
 
     fn tab() -> Tab {
         Tab {

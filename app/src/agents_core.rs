@@ -227,6 +227,7 @@ impl Browser for Core {
             PageAction::TypeAt => bc::BC_AGENT_PAGE_TYPE_AT,
             PageAction::TypeAtSubmit => bc::BC_AGENT_PAGE_TYPE_AT_SUBMIT,
             PageAction::Drag => bc::BC_AGENT_PAGE_DRAG,
+            PageAction::SignIn => bc::BC_AGENT_PAGE_SIGN_IN,
         };
         bc_safe::agent_page(agent, tab, request, action as i32, element, text);
     }

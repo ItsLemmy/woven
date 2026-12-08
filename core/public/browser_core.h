@@ -318,6 +318,7 @@ typedef enum bc_agent_failure {
   BC_AGENT_FAILURE_NO_OPTION = 10,
   BC_AGENT_FAILURE_NOT_SECURE = 11,
   BC_AGENT_FAILURE_WENT_ON_NOT_SECURE = 12,
+  BC_AGENT_FAILURE_NOT_SIGNED_IN = 13,
 } bc_agent_failure;
 
 typedef struct bc_agent_activity {
@@ -1145,6 +1146,11 @@ BC_EXPORT size_t bc_agent_page_log(const char* agent,
 #define BC_AGENT_PAGE_TYPE_AT 16
 #define BC_AGENT_PAGE_TYPE_AT_SUBMIT 17
 #define BC_AGENT_PAGE_DRAG 18
+// The browser signs in on the page with the profile's one saved login for its exact https origin:
+// |element| is the main frame's password field. It fills, submits and answers as an action does;
+// once the page settles, a filled field still in the page is emptied and the answer is
+// BC_AGENT_FAILURE_NOT_SIGNED_IN. What it filled is never in an answer.
+#define BC_AGENT_PAGE_SIGN_IN 19
 
 #define BC_SECRET_KIND_CARD 1
 #define BC_SECRET_KIND_CODE 2

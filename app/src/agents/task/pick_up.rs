@@ -912,6 +912,7 @@ impl Task {
             writing: None,
             named: None,
             tier: Tier::default(),
+            saved_logins: None,
             stops: Vec::new(),
             stopped_turns: Vec::new(),
             picked_from: None,

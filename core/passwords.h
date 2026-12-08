@@ -3,9 +3,11 @@
 
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "base/files/file_path.h"
+#include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
@@ -44,6 +46,8 @@ class Passwords : public password_manager::SavedPasswordsPresenter::Observer,
 
   bool ready() const { return ready_; }
   std::vector<Login> ForPage(const GURL& url);
+  void WhenReady(base::OnceClosure then);
+  std::vector<std::pair<std::u16string, std::u16string>> ExactFor(const GURL& url);
 
  private:
   explicit Passwords(Profile* profile);
@@ -63,6 +67,7 @@ class Passwords : public password_manager::SavedPasswordsPresenter::Observer,
   password_manager::SavedPasswordsPresenter presenter_;
   bool ready_ = false;
   bool read_ = false;
+  std::vector<base::OnceClosure> when_ready_;
   base::FilePath import_path_;
   size_t conflicted_ = 0;
   std::unique_ptr<password_manager::PasswordImporter> importer_;

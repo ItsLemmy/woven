@@ -3464,7 +3464,16 @@ fn what_an_agent_may_not_do_is_refused_and_logged(cx: &mut TestAppContext) {
     assert!(browser.navigated.borrow().is_empty());
     assert_eq!(log(&agents, "claude-code", cx)[0].0, "navigate");
 
-    for tool in ["sign_in", "recovery_words", "sync"] {
+    let answer = call(&agents, "claude-code", "sign_in", json!({ "tab": 20 }), cx);
+    assert_eq!(
+        answer.recv().unwrap(),
+        ToolResult::error(crate::agents::saved_logins::OFF)
+    );
+    assert_eq!(
+        log(&agents, "claude-code", cx)[0].2,
+        crate::agents::saved_logins::LOGGED_OFF
+    );
+    for tool in ["recovery_words", "sync"] {
         let answer = call(&agents, "claude-code", tool, json!({}), cx);
         assert_eq!(
             answer.recv().unwrap(),
@@ -3919,7 +3928,7 @@ fn every_tool_and_step_is_in_one_class() {
         "wait",
         "check",
     ];
-    const ACTS_ON: [&str; 10] = [
+    const ACTS_ON: [&str; 11] = [
         "click",
         "type",
         "select",
@@ -3930,6 +3939,7 @@ fn every_tool_and_step_is_in_one_class() {
         "request",
         "run_steps",
         crate::agents::offered::USE,
+        tools::SIGN_IN,
     ];
     const ARRANGES: [&str; 10] = [
         "put_in_folder",
@@ -7240,7 +7250,7 @@ fn a_runs_check_and_screenshot_keep_to_the_rules(cx: &mut TestAppContext) {
     );
 }
 
-const CORE_ALLOWS: [&str; 22] = [
+const CORE_ALLOWS: [&str; 23] = [
     "add_to_split",
     "back",
     "click",
@@ -7258,6 +7268,7 @@ const CORE_ALLOWS: [&str; 22] = [
     "scroll",
     "select_option",
     "separate_tab",
+    "sign_in",
     "snapshot",
     "split_tabs",
     "type",
@@ -7357,6 +7368,7 @@ fn agents_get_only_the_allowlisted_tools(cx: &mut TestAppContext) {
             "run_steps",
             "upload",
             "hand_off",
+            "sign_in",
             "ask_for_tab",
             "give_tab_to_user",
             "pin_tab",
@@ -17244,6 +17256,7 @@ mod properties;
 mod replied;
 #[cfg(unix)]
 mod reply_tabs;
+mod saved_logins;
 #[cfg(unix)]
 mod searches;
 mod sensitive;

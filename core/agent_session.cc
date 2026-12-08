@@ -113,8 +113,8 @@ std::string RefusedAction(std::string_view action) {
   static constexpr auto kAllowed = base::MakeFixedFlatSet<std::string_view>(
       {"add_to_split", "back", "click", "close_tab", "forward", "hand_off", "list_split",
        "navigate", "pin_tab", "press_key", "read_page", "remove_tab", "request", "screenshot",
-       "scroll", "select_option", "separate_tab", "snapshot", "split_tabs", "type", "unpin_tab",
-       "upload"});
+       "scroll", "select_option", "separate_tab", "sign_in", "snapshot", "split_tabs", "type",
+       "unpin_tab", "upload"});
   static constexpr auto kForbidden = base::MakeFixedFlatMap<std::string_view, std::string_view>({
       {"ad_blocking", "Agents can't change ad blocking. It's the user's, in Site Controls."},
       {"devtools", "Agents get no DevTools or debugging port."},

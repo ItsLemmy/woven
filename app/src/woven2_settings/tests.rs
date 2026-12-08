@@ -27,6 +27,7 @@ fn profiles() -> Vec<LiveProfile> {
             save_passwords: true,
             save_addresses: false,
             save_payments: false,
+            saved_logins: false,
             blocked: Vec::new(),
             sensitive: Vec::new(),
             lists: SiteLists::default(),
@@ -254,7 +255,6 @@ fn every_pref_routes_somewhere_real() {
         };
         assert_ne!(effect, Effect::Close, "{pref:?}");
         let kept = [
-            Pref::AgentAutofill,
             Pref::WebRtcPublicOnly,
             Pref::SyncServer,
             Pref::LinksFromApps,
@@ -365,15 +365,37 @@ fn switches_reach_their_real_setters() {
 }
 
 #[test]
-fn invariants_keep_agent_autofill_and_strict_webrtc() {
+fn invariants_keep_agent_autofill_off_until_asked_and_strict_webrtc() {
     let mut state = build_settings_snapshot(&live());
-    for pref in [Pref::AgentAutofill, Pref::WebRtcPublicOnly] {
-        let change = state.toggle(pref).expect("a switch");
-        assert_eq!(changed(&state, change), Effect::Kept(pref));
-    }
+    let change = state.toggle(Pref::WebRtcPublicOnly).expect("a switch");
+    assert_eq!(
+        changed(&state, change),
+        Effect::Kept(Pref::WebRtcPublicOnly)
+    );
     let fresh = build_settings_snapshot(&live());
     assert!(!fresh.scope().prefs.agent_autofill);
     assert!(fresh.prefs.webrtc_public_interface_only);
+}
+
+#[test]
+fn saved_logins_for_agents_are_one_profiles_switch() {
+    let mut state = build_settings_snapshot(&live());
+    let change = state.toggle(Pref::AgentAutofill).expect("a switch");
+    let on = AgentEdit::SavedLogins {
+        profile: "Work".into(),
+        on: true,
+    };
+    assert_eq!(changed(&state, change), Effect::Agents(on));
+    let mut profiles = profiles();
+    profiles[1].saved_logins = true;
+    let mut shown = build_settings_snapshot(&Live { profiles, ..live() });
+    assert!(shown.scope().prefs.agent_autofill);
+    let change = shown.toggle(Pref::AgentAutofill).expect("a switch");
+    let off = AgentEdit::SavedLogins {
+        profile: "Work".into(),
+        on: false,
+    };
+    assert_eq!(changed(&shown, change), Effect::Agents(off));
 }
 
 #[test]
