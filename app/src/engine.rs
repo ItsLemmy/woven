@@ -1213,8 +1213,8 @@ impl Browser for Engine {
         bc_safe::space_move(space, after);
     }
 
-    fn restore_sidebar(&self, time: u64, _: &mut App) {
-        bc_safe::window_restore_sidebar(self.window, time as f64);
+    fn restore_sidebar(&self, time: u64, cx: &mut App) {
+        session_host::restore_sidebar(self.window, time, cx);
     }
 
     fn set_space_color(&self, space: u64, color: Option<u32>, _: &mut App) {

@@ -254,6 +254,7 @@ pub(crate) fn open_window_as(
         let little = browser::user_settings::get(|it| it.little_windows);
         shell.update(cx, |shell, cx| shell.set_little_windows(little, cx));
         CX.set(Some(cx.to_async()));
+        session_host::ready(cx);
         if let Some(state) = SYNC_STATE.with_borrow_mut(Option::take) {
             settings::sync_changed(state, cx);
         }

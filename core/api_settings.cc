@@ -155,6 +155,14 @@ void bc_set_settings(const bc_settings* settings) {
   }
 }
 
+void bc_session_read(const bc_saved_session* session) {
+  browser_core::ReadSession(session);
+}
+
+void bc_session_save(bool even_unchanged) {
+  browser_core::SaveSession(even_unchanged);
+}
+
 void bc_extension_answer(bc_id question, bool accept) {
   browser_core::InstallQuestion::Answer(question, accept);
 }

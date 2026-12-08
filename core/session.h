@@ -91,7 +91,14 @@ Space* RestoreSpace(Window& window,
                     bc_id id = 0,
                     size_t at = SIZE_MAX);
 
+// Asks the app for the saved session; |loaded| runs once it's restored what the launch needs.
 void LoadSession(base::OnceClosure loaded);
+
+// The saved session the app read, or none; see bc_session_read.
+void ReadSession(const bc_saved_session* session);
+
+// Gives the app the session if it changed since it was last written; see bc_session_save.
+void SaveSession(bool even_unchanged);
 
 void SessionChanged();
 
@@ -161,7 +168,8 @@ void ApplyAppearance();
 
 bool RestoreSession(Window& window);
 
-bool RestoreSidebar(Window& window, base::Time time);
+// Puts back a sidebar backup the app read, in place of the shown Space's profile's Spaces.
+bool RestoreSidebar(Window& window, const bc_saved_session& sidebar);
 
 }
 

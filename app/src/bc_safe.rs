@@ -421,6 +421,14 @@ pub fn set_settings(settings: &bc::bc_settings) {
     unsafe { bc::bc_set_settings(settings) }
 }
 
+pub fn session_read(session: Option<&bc::bc_saved_session>) {
+    unsafe { bc::bc_session_read(session.map_or(std::ptr::null(), |it| it)) }
+}
+
+pub fn session_save(even_unchanged: bool) {
+    unsafe { bc::bc_session_save(even_unchanged) }
+}
+
 pub fn crash_reports_collector() -> String {
     text(bc::bc_crash_reports_collector)
 }
@@ -1705,8 +1713,8 @@ pub fn space_move(space: Id, after: Id) {
     unsafe { bc::bc_space_move(space, after) }
 }
 
-pub fn window_restore_sidebar(window: Id, time: f64) -> bool {
-    unsafe { bc::bc_window_restore_sidebar(window, time) }
+pub fn window_restore_sidebar(window: Id, sidebar: &bc::bc_saved_session) -> bool {
+    unsafe { bc::bc_window_restore_sidebar(window, sidebar) }
 }
 
 pub fn profile_rename(profile: Id, name: &str) -> bool {

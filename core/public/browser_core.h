@@ -645,10 +645,136 @@ typedef struct bc_share_found {
 } bc_share_found;
 
 // Any callback may be null, and a string it's passed lasts only for the call.
-typedef struct bc_sidebar_backup {
-  double time;
-  const char* label;
-} bc_sidebar_backup;
+
+// The saved session, Spaces.json, as the core restores and collects it. The app owns the file:
+// reading it, its older shapes, when it's written, and the sidebar backups kept from it. Strings
+// are UTF-8 and last only for the call that passes them; NULL and "" are both none. Indexes are
+// -1 for none. A node is a Space's, folder's or tab's sync key: its id and its base64 position.
+typedef struct bc_saved_node {
+  const char* id;
+  const char* position;
+} bc_saved_node;
+
+typedef struct bc_saved_tab {
+  // Its pages, each a navigation in base64 as Chromium pickles it, which the app never reads.
+  const char* const* history;
+  size_t history_count;
+  int current;
+  const char* pinned_url;
+  // Last seen, in milliseconds since the Unix epoch; 0 for none.
+  double seen;
+  const char* name;
+  const char* icon;
+  bool split;
+  bool stacked;
+  const char* split_name;
+  const char* split_icon;
+  double share;
+  bool expanded;
+  bool focused;
+  bool muted;
+  // A pinned tab's folder in its Space's folders, a Today tab's in its today_folders.
+  int folder;
+  bc_saved_node node;
+  const char* profile;
+  int site;
+  const char* session_storage;
+} bc_saved_tab;
+
+typedef struct bc_saved_folder {
+  const char* name;
+  const char* icon;
+  bool open;
+  int live;
+  // The folder it's in, in the same list.
+  int folder;
+  // How many of its Space's pinned tabs are above it.
+  size_t at;
+  bc_saved_node node;
+} bc_saved_folder;
+
+typedef struct bc_saved_space {
+  const char* name;
+  bc_saved_node node;
+  bool has_color;
+  uint32_t color;
+  const char* icon;
+  const char* theme;
+  bool touched;
+  bool pinned_open;
+  const char* profile;
+  const char* agent_id;
+  const char* agent_name;
+  const bc_saved_tab* pinned;
+  size_t pinned_count;
+  const bc_saved_folder* folders;
+  size_t folders_count;
+  const bc_saved_tab* today;
+  size_t today_count;
+  const bc_saved_folder* today_folders;
+  size_t today_folders_count;
+  // Its own favorites, when favorites are a Space's.
+  const bc_saved_tab* favorites;
+  size_t favorites_count;
+  // The tab it shows: in pinned then today, in the session's favorites, or in its own favorites.
+  int shown;
+  int shown_favorite;
+  int shown_own_favorite;
+} bc_saved_space;
+
+typedef struct bc_saved_window {
+  // In the session's spaces.
+  int space;
+  int x, y, width, height;
+  double sidebar_width;
+  const char* kept;
+  bool fullscreen;
+  bool maximized;
+} bc_saved_window;
+
+typedef struct bc_saved_archived {
+  const char* url;
+  const char* title;
+  double archived;
+  bool little;
+  const char* space;
+  bool reopens;
+  const char* profile;
+  // The closed tab with its pages, and where it was, when the archive keeps them; NULL for none.
+  const bc_saved_tab* saved;
+  size_t index;
+} bc_saved_archived;
+
+typedef struct bc_saved_closed_window {
+  double closed;
+  const char* space;
+  const char* tab;
+  int x, y, width, height;
+  double sidebar_width;
+  bool fullscreen;
+  bool maximized;
+  const char* profile;
+} bc_saved_closed_window;
+
+typedef struct bc_saved_session {
+  const bc_saved_tab* favorites;
+  size_t favorites_count;
+  const bc_saved_space* spaces;
+  size_t spaces_count;
+  const bc_saved_window* windows;
+  size_t windows_count;
+  const bc_saved_archived* archive;
+  size_t archive_count;
+  const bc_saved_closed_window* closed_windows;
+  size_t closed_windows_count;
+  // BC_FAVORITES_*: how this session holds favorites.
+  int favorites_scope;
+  const char* kept;
+  uint64_t last_id;
+  // Given by the core only: the folder of the profile a Space or favorite with no profile is in,
+  // whose sidebar backups take it.
+  const char* start_profile;
+} bc_saved_session;
 
 typedef struct bc_history_page {
   const char* url;
@@ -892,10 +1018,14 @@ typedef struct bc_host {
   // The core changed a setting itself; |settings| are all of them as they are now. Never calls
   // into the core.
   void (*settings_changed)(void* context, const bc_settings* settings);
-  void (*sidebar_backups_changed)(void* context,
-                                  bc_id profile,
-                                  const bc_sidebar_backup* backups,
-                                  size_t count);
+  // The core wants the saved session: the app gives it with bc_session_read, in this call or
+  // later.
+  void (*session_load)(void* context);
+  // The session changed. The app asks for it with bc_session_save when it next writes the file.
+  void (*session_changed)(void* context);
+  // The session to write, from bc_session_save or given by the core. |now| when it must be in the
+  // file before this returns: at a quit, or as a closing window keeps it. Never calls into the core.
+  void (*session_write)(void* context, const bc_saved_session* session, bool now);
   bool (*tab_link_to_preview)(void* context, bc_id tab, const char* url, double x, double y);
   void (*launched_again)(void* context);
   bool (*quit_going_ahead)(void* context, bool restarting);
@@ -1457,7 +1587,9 @@ BC_EXPORT size_t bc_window_undo_clear(bc_id window, bc_id clear);
 
 BC_EXPORT bc_id bc_window_undo_delete_space(bc_id window, bc_id space);
 
-BC_EXPORT bool bc_window_restore_sidebar(bc_id window, double time);
+// Puts back a sidebar backup: its Spaces take the place of those of the shown Space's profile.
+// False when the shown Space can't take one (an agent's, a private window's).
+BC_EXPORT bool bc_window_restore_sidebar(bc_id window, const bc_saved_session* sidebar);
 
 BC_EXPORT bc_id bc_window_reopen_closed_tab(bc_id window);
 
@@ -1497,6 +1629,12 @@ BC_EXPORT size_t bc_archive_undo_remove(bc_id removal);
 
 // Takes the app's Settings; see bc_settings. The core acts on what changed.
 BC_EXPORT void bc_set_settings(const bc_settings* settings);
+
+// The saved session for bc_host.session_load; NULL when there's none, or it isn't readable.
+BC_EXPORT void bc_session_read(const bc_saved_session* session);
+// Gives the session to bc_host.session_write when it changed since it was last written, or
+// |even_unchanged|, unless a closed window keeps it as it was.
+BC_EXPORT void bc_session_save(bool even_unchanged);
 
 BC_EXPORT bool bc_archive_note(void);
 BC_EXPORT void bc_dismiss_archive_note(void);
