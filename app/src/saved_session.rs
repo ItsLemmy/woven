@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use woven_session::backups;
+pub use woven_session::backups::label;
 use woven_session::spaces::{
     self, Agent, Archived, Bounds, ClosedWindow, Folder, Node, Session, Space, Tab, Window,
 };

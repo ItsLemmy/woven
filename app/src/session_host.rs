@@ -127,7 +127,7 @@ fn report(backups: Backups) {
         let listed: Vec<SidebarBackup> = (times.iter())
             .map(|time| SidebarBackup {
                 time: *time as u64,
-                label: woven_session::backups::label(*time).into(),
+                label: saved_session::label(*time).into(),
             })
             .collect();
         update_app_later(move |cx| {
