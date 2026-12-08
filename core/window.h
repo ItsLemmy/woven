@@ -79,6 +79,7 @@ class Window : public web_modal::WebContentsModalDialogHost,
   static void GiveAgentPageItsSize(content::WebContents* contents);
   static void GiveAgentPagesTheirSize();
   static Window* MiniPlayerTookKeyboard();
+  static Window* Front();
   static Window* Picturing(bc_id tab);
   static void AdoptFreedPages();
   static Window* Holding(bc_id tab);
