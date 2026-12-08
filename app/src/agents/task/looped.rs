@@ -156,7 +156,7 @@ impl Agents {
                 .or_else(|| listed.caps.effort.clone()),
             model: listed,
             instructions,
-            tools: run::tools(&tools::listed(agent, self.your_tabs())),
+            tools: run::tools(&tools::listed(agent, self.shown())),
             history,
             keeps,
         };
