@@ -155,6 +155,8 @@ mkdir -p "$out/sdk/xcode_links"
 ln -sfn "$sdk" "$out/sdk/xcode_links/$(basename "$sdk")"
 {
   cat "$uc/flags.gn" "$ucm/flags.macos.gn" args.gn $extra_args
+  # Dev has its own settings; ENGINE_PROFILE is for Release.
+  if [ "$config" = Release ]; then engine_gn_args; else echo '# engine_gn_args (engine/tree.sh)' && engine_sccache_args; fi
   echo "mac_sdk_path = \"//out/$config/sdk/xcode_links/$(basename "$sdk")\""
 } >"$out/args.gn"
 (cd "$src" && "$gn" gen "$out" --fail-on-unused-args)

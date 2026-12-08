@@ -51,6 +51,7 @@ if [ "$(cat "$src/.portablelinux-tag" 2>/dev/null)" != "$stamp" ]; then
   apply_patches
   apply_domsub
   write_gn_args
+  engine_gn_args >>"$_out_dir/args.gn"
   fix_tool_downloading
   unlink_esbuild "$_src_dir"
   setup_toolchain
@@ -78,9 +79,15 @@ args=$(mktemp -d)
 trap 'rm -rf "$args"' EXIT
 _out_dir=$args write_gn_args >/dev/null
 grep -qx 'enable_widevine=true' "$args/args.gn" || fail "ungoogled-chromium's GN args no longer turn Widevine on"
-if ! cmp -s "$args/args.gn" "$src/out/Default/args.gn"; then
-  [ -z "$kept" ] || not_kept "the GN args differ from the tree's: $(diff "$src/out/Default/args.gn" "$args/args.gn" | grep '^[<>]' | tr '\n' ' ')"
-  cp "$args/args.gn" "$src/out/Default/args.gn"
+if [ -n "$kept" ]; then
+  # A kept tree may have been built under another profile or compiler cache (engine_gn_args), which
+  # the core's tests don't care about: only the platform's own args have to match.
+  sed '/^# engine_gn_args /,$d' "$src/out/Default/args.gn" >"$args/tree.gn"
+  cmp -s "$args/args.gn" "$args/tree.gn" ||
+    not_kept "the GN args differ from the tree's: $(diff "$args/tree.gn" "$args/args.gn" | grep '^[<>]' | tr '\n' ' ')"
+else
+  engine_gn_args >>"$args/args.gn"
+  cmp -s "$args/args.gn" "$src/out/Default/args.gn" || cp "$args/args.gn" "$src/out/Default/args.gn"
 fi
 
 clang=$src/third_party/llvm-build/Release+Asserts/bin

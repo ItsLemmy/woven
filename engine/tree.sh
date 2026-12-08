@@ -17,6 +17,95 @@ remove_agent_instructions() {
   rm -rf "$src/agents"
 }
 
+# ENGINE_PROFILE picks how the engine is built. `official` (the default, and what every release engine
+# is) keeps thin LTO, PGO and Chromium's official-build settings. `fast` is for day-to-day, ABI and
+# nightly engines: no LTO, PGO or symbols, so links take minutes instead of the better part of an hour.
+# engine.yml picks `fast` unless the ref is engine-build/batch-* or the dispatch asks for `official`.
+engine_profile() {
+  case ${ENGINE_PROFILE:-official} in
+  official | fast) echo "${ENGINE_PROFILE:-official}" ;;
+  *)
+    echo "engine: ENGINE_PROFILE is '$ENGINE_PROFILE', which isn't fast or official" >&2
+    return 1
+    ;;
+  esac
+}
+
+# GN args the fast profile appends after a platform's own flags, so they win. is_debug and the
+# proprietary codecs stay as the platform sets them. Prints nothing for official.
+engine_profile_args() {
+  local profile
+  profile=$(engine_profile) || return 1
+  [ "$profile" = fast ] || return 0
+  printf '%s\n' '# ENGINE_PROFILE=fast (engine/tree.sh)' is_official_build=false use_thin_lto=false \
+    chrome_pgo_phase=0 symbol_level=0 v8_symbol_level=0 blink_symbol_level=0
+}
+
+# sccache as Chromium's compiler wrapper: on when ILO_SCCACHE=1 (and sccache must exist), or when
+# ILO_SCCACHE is unset and sccache is on PATH; ILO_SCCACHE=0 turns it off. Precompiled headers are
+# off with it, as sccache can't cache their compiles.
+engine_sccache_args() {
+  case ${ILO_SCCACHE:-} in
+  0) return 0 ;;
+  1)
+    command -v sccache >/dev/null || {
+      echo "engine: ILO_SCCACHE=1, but sccache isn't on PATH" >&2
+      return 1
+    }
+    ;;
+  *) command -v sccache >/dev/null || return 0 ;;
+  esac
+  printf '%s\n' '# sccache (engine/tree.sh)' 'cc_wrapper="sccache"' enable_precompiled_headers=false
+}
+
+# Everything engine_profile_args and engine_sccache_args add; the engine's platform scripts append it
+# to their args.gn.
+engine_gn_args() {
+  echo '# engine_gn_args (engine/tree.sh)'
+  engine_profile_args && engine_sccache_args
+}
+
+# sccache's environment for a build whose args.gn (the one argument) has it as cc_wrapper. A runner
+# with ILO_ENGINE_ROOT keeps a 60 GB cache of its own in $ILO_ENGINE_ROOT/sccache; SCCACHE_DIR and
+# SCCACHE_CACHE_SIZE override it. SCCACHE_BUCKET (and SCCACHE_ENDPOINT, with AWS_ACCESS_KEY_ID and
+# AWS_SECRET_ACCESS_KEY) make it an S3 or R2 cache instead. Unset values are empty in a workflow, and
+# sccache takes an empty SCCACHE_BUCKET as a bucket, so they're dropped. Does nothing without it.
+sccache_env() {
+  grep -qx 'cc_wrapper="sccache"' "$1" 2>/dev/null || return 0
+  local name
+  for name in SCCACHE_DIR SCCACHE_CACHE_SIZE SCCACHE_BUCKET SCCACHE_ENDPOINT SCCACHE_REGION \
+    AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
+    [ -n "${!name:-}" ] || unset "$name"
+  done
+  if [ -n "${ILO_ENGINE_ROOT:-}" ]; then
+    export SCCACHE_DIR=${SCCACHE_DIR:-$ILO_ENGINE_ROOT/sccache}
+    export SCCACHE_CACHE_SIZE=${SCCACHE_CACHE_SIZE:-60G}
+  fi
+  [ -z "${SCCACHE_ENDPOINT:-}" ] || export SCCACHE_REGION=${SCCACHE_REGION:-auto}
+}
+
+# sccache_env, then zeroed stats, so a build's summary counts that build alone.
+sccache_build_env() {
+  sccache_env "$1"
+  if grep -qx 'cc_wrapper="sccache"' "$1" 2>/dev/null && command -v sccache >/dev/null; then
+    sccache --zero-stats >/dev/null 2>&1 || true
+  fi
+}
+
+# The sccache stats of a build, in the step summary; never fails, and says nothing without sccache.
+sccache_summary() {
+  grep -qx 'cc_wrapper="sccache"' "$1" 2>/dev/null || return 0
+  command -v sccache >/dev/null 2>&1 || return 0
+  (
+    sccache_env "$1"
+    echo '### sccache'
+    echo '```'
+    sccache --show-stats 2>&1 || true
+    echo '```'
+  ) >>"${GITHUB_STEP_SUMMARY:-/dev/stdout}" || true
+  return 0
+}
+
 windows_icons() {
   local theme=$1/chrome/app/theme/chromium/win name
   local ico=$engine/../app/platform/windows/package/Assets/woven.ico

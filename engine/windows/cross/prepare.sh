@@ -97,6 +97,7 @@ write_args() {
     grep -vE '^(clang_version|use_sysroot|rust_crubit_root)=' "$ucw/flags.windows.gn"
     printf '%s\n' 'target_os="win"' 'use_sysroot=true' 'v8_use_metagen=false' \
       'v8_use_external_startup_data=false' 'enable_playready=true'
+    engine_gn_args
   } >"$1/args.gn"
 }
 
