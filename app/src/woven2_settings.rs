@@ -91,6 +91,10 @@ pub trait AppHost {
         None
     }
     fn set_cookie_notices_hidden(&self, _on: bool) {}
+    fn ad_filters(&self) -> Vec<ListedSite> {
+        Vec::new()
+    }
+    fn remove_ad_filter(&self, _line: &str) {}
 }
 
 pub fn room_to_open(asked: Option<SettingsRoom>, kept: Option<SettingsRoom>) -> SettingsRoom {
@@ -939,6 +943,7 @@ fn site_lists(services: &Services, profile: u64) -> SiteLists {
             false => Vec::new(),
         },
         zoom: zoomed_sites(&services.app.zoomed_sites(profile)),
+        filters: services.app.ad_filters(),
     }
 }
 
@@ -955,6 +960,7 @@ fn ungrant(services: &Services, profile: &str, list: SiteList, key: &str, cx: &m
         SiteList::Zoom => services.app.reset_zoom(id, key, cx),
         SiteList::DeveloperMode => _ = bc_safe::developer_mode_turn_off_site(id, key),
         SiteList::SystemEngine => _ = bc_safe::system_engine_use_site(id, key, false),
+        SiteList::Filters => services.app.remove_ad_filter(key),
     }
 }
 

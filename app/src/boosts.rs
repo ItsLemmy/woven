@@ -349,6 +349,12 @@ impl Boosts {
             .collect()
     }
 
+    pub fn shown_css(&self, profile: u64, site: &str) -> String {
+        (self.profiles.get(&profile))
+            .and_then(|kept| kept.shown.get(site).cloned())
+            .unwrap_or_default()
+    }
+
     pub fn get(&self, profile: u64, site: &str) -> Option<Boost> {
         let kept = self.profiles.get(&profile)?;
         let css = kept.sites.get(site);
