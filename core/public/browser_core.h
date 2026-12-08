@@ -944,6 +944,8 @@ typedef const bc_host* (*bc_app_entry)(int* argc, const char*** argv);
 
 typedef struct bc_api {
   size_t (*profile_search_url)(bc_id profile, const char* text, char* url, size_t capacity);
+  // True while a Wayland compositor tiles the window against any edge.
+  bool (*window_is_tiled)(bc_id window);
 } bc_api;
 
 BC_EXPORT const bc_api* bc_get_api(uint32_t* size);

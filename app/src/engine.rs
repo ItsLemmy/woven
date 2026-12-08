@@ -1561,6 +1561,11 @@ impl Browser for Engine {
         return cfg!(target_os = "linux") && unsafe { bc::bc_window_is_maximized(self.window) };
     }
 
+    fn window_tiled(&self) -> bool {
+        cfg!(target_os = "linux")
+            && crate::bc_api::window_is_tiled().is_some_and(|tiled| unsafe { tiled(self.window) })
+    }
+
     fn window_translucent(&self) -> bool {
         #[cfg(target_os = "linux")]
         return unsafe {

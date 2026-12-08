@@ -322,3 +322,16 @@ void bc_window_toggle_full_screen(bc_id id) {
   }
 #endif
 }
+
+namespace browser_core::api {
+
+bool WindowIsTiled(bc_id id) {
+#if BUILDFLAG(IS_LINUX)
+  views::Widget* widget = OpenWidget(id);
+  return widget && platform::IsTiled(widget);
+#else
+  return false;
+#endif
+}
+
+}

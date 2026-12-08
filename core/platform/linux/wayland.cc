@@ -20,6 +20,7 @@
 #include "chrome/browser/shell_integration_linux.h"
 #include "ui/aura/window.h"
 #include "ui/aura/window_tree_host.h"
+#include "ui/aura/window_tree_host_platform.h"
 #include "ui/base/hit_test.h"
 #include "ui/gfx/geometry/insets.h"
 #include "ui/gfx/geometry/point.h"
@@ -27,6 +28,7 @@
 #include "ui/gfx/geometry/size_conversions.h"
 #include "ui/gfx/native_ui_types.h"
 #include "ui/ozone/platform/wayland/host/proxy/wayland_proxy.h"
+#include "ui/ozone/platform/wayland/host/wayland_window.h"
 #include "ui/views/widget/widget_delegate.h"
 #include "ui/views/window/frame_view.h"
 #include "ui/views/window/native_frame_view.h"
@@ -159,6 +161,19 @@ const wl_keyboard_listener kFocusListener = {
     .repeat_info = [](void*, wl_keyboard*, int32_t, int32_t) {},
 };
 
+}
+
+bool IsTiled(views::Widget* widget) {
+  if (!OnWayland()) {
+    return false;
+  }
+  auto* host = static_cast<aura::WindowTreeHostPlatform*>(widget->GetNativeWindow()->GetHost());
+  if (!host || !host->platform_window()) {
+    return false;
+  }
+  const ui::WindowTiledEdges edges =
+      static_cast<ui::WaylandWindow*>(host->platform_window())->applied_state().tiled_edges;
+  return edges.left || edges.right || edges.top || edges.bottom;
 }
 
 bool OnWayland() {
