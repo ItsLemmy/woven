@@ -694,8 +694,12 @@ void AgentPagesSpacesChanged() {
   }
 }
 
+Window* Window::Front() {
+  return Order().empty() ? nullptr : FromId(Order().front());
+}
+
 Window* Window::MiniPlayerTookKeyboard() {
-  Window* from = Order().empty() ? nullptr : FromId(Order().front());
+  Window* from = Front();
   if (from && from->left_) {
     from = nullptr;
   }

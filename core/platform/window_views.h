@@ -11,6 +11,7 @@
 #include "base/functional/callback_forward.h"
 #include "base/functional/callback_helpers.h"
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "ui/gfx/geometry/point_f.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/native_ui_types.h"
@@ -108,6 +109,25 @@ void DrawPageIn(views::Widget* widget,
                 float opacity);
 
 void PassPointerThrough(views::Widget* widget);
+
+#if BUILDFLAG(IS_MAC)
+// Lets a floating `widget` take clicks without bringing the app forward and show over another
+// app's full-screen window, while ⌘H still hides it with the app. Call before its first show.
+void FloatOverOtherApps(views::Widget* widget);
+
+// Whether `widget` is ordered in on a Space the user isn't on. A window hidden with its app, as
+// by ⌘H, is on none.
+bool OnOtherSpace(views::Widget* widget);
+
+// Runs `switched` after each switch of the active Space, until the runner goes. A screen lock,
+// display sleep or covering window is no switch.
+base::ScopedClosureRunner WatchSpaceSwitches(base::RepeatingClosure switched);
+
+bool AppIsActive();
+
+// Runs `active` once, the next time the app becomes the active one.
+void WhenAppActive(base::OnceClosure active);
+#endif
 
 base::ScopedClosureRunner WatchOutlineMoves(views::Widget* widget,
                                             base::RepeatingCallback<void(const gfx::Point&)> moved);
