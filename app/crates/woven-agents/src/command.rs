@@ -182,6 +182,7 @@ const WORDS: &[Word] = &[
     word("separate", "separate_tab", &[]),
     word("splits", "list_split", &[]),
     word("upload", "upload", &["ref"]),
+    word("sign-in", "sign_in", &[]),
     word("hand-off", "hand_off", &["reason"]),
     word("ask-for", "ask_for_tab", &["reason"]),
     word("done", "done", &[]),

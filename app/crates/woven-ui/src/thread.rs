@@ -48,6 +48,7 @@ pub const HAND_BACK: &str = "Hand back ↩";
 pub const ALL_TILES: &str = "All tiles";
 pub const VAULT: &str = "Passwords stay sealed in your vault in every mode.";
 pub const ACCESS_MODE: &str = "ACCESS MODE";
+pub const SAVED_LOGINS: &str = "Saved logins";
 pub const ALL_MODELS: &str = "MODEL (ALL PROVIDERS)";
 pub const REPLY: &str = "Reply, @ for context…";
 pub const STEER: &str = "Reply or steer…";
@@ -93,6 +94,7 @@ pub struct Thread {
     pub open_tabs: Vec<OpenTab>,
     pub messages: Vec<Message>,
     pub tiles: Vec<Tile>,
+    pub saved_logins: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,6 +122,7 @@ pub enum ThreadAction {
     },
     Tile(u64, Move),
     Verdict(Verdict),
+    SavedLogins(bool),
     CollapseSidebar(bool),
     Stop,
     Close,
@@ -1451,6 +1454,17 @@ impl ThreadWorkspace {
                             )
                             .into_any_element()
                     }));
+                    let saved = self.thread.saved_logins;
+                    rows.push(
+                        pop_row("woven-thread-saved-logins", false)
+                            .child(icon(Icon::Lock, 13., POP_INK2))
+                            .child(row_text(SAVED_LOGINS))
+                            .child(cue_text(if saved { "On" } else { "Off" }, POP_INK3))
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                view.tell(ThreadAction::SavedLogins(!saved), cx)
+                            }))
+                            .into_any_element(),
+                    );
                     rows.push(
                         div()
                             .px(px(8.))
@@ -2453,6 +2467,7 @@ mod tests {
                     host: "rail.example".into(),
                 },
             ],
+            saved_logins: false,
         }
     }
 

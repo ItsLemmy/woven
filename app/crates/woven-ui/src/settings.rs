@@ -426,7 +426,7 @@ prefs! {
     ClearData => (PrivacyPasswords, "Site data", "Browsing data", "Clear history, cookies and cached files.", "clear history cookies cache"),
     ProfileScope => (PrivacyPasswords, "Passwords & Agents", "Settings below are for", "Passwords and autofill belong to a profile.", "profile scope"),
     ManagePasswords => (PrivacyPasswords, "Passwords & Agents", "Password manager", "Saved logins for this profile.", "logins vault"),
-    AgentAutofill => (PrivacyPasswords, "Passwords & Agents", "Let agents request vault autofill", "Off by default. Passwords stay sealed inside your vault; models never read credentials.", "agent sign in fill"),
+    AgentAutofill => (PrivacyPasswords, "Passwords & Agents", "Let agents sign in with saved passwords", "Off by default. Woven fills and submits the sign-in itself; an agent never sees the password, the account or a code.", "agent sign in fill autofill vault logins"),
     SavePasswords => (PrivacyPasswords, "Passwords & Agents", "Offer to save passwords", "Ask after you sign in to a site.", "logins keychain"),
     ManagePasskeys => (PrivacyPasswords, "Passwords & Agents", "Passkeys", "Sign in with Touch ID instead of a password.", "webauthn"),
     SaveAddresses => (PrivacyPasswords, "Passwords & Agents", "Save and fill addresses", "Fill shipping and contact forms for you.", "autofill"),

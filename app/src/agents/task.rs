@@ -434,6 +434,7 @@ pub struct Task {
     process: Option<runner::Running>,
     asking: Option<(u64, mpsc::Sender<ToolResult>)>,
     pub tier: Tier,
+    pub(super) saved_logins: Option<bool>,
     pub stops: Vec<Stop>,
     pub stopped_turns: Vec<usize>,
     pub(super) picked_from: Option<Tier>,
@@ -770,6 +771,7 @@ pub enum TaskAction {
     CancelSignIn,
     SetTier(Tier),
     PickTier(Tier),
+    SavedLogins(bool),
     PickModel(SharedString, String),
     PickEffort(Option<String>),
     SendQueued(usize),
@@ -1197,6 +1199,7 @@ impl Agents {
             TaskAction::SetTier(tier) | TaskAction::PickTier(tier) => {
                 self.set_tier(agent, tier, cx)
             }
+            TaskAction::SavedLogins(on) => self.set_task_saved_logins(agent, on, cx),
             TaskAction::PagesBack => self.pages_back(agent, cx),
             TaskAction::NotNow(key) => self.not_now(agent, key, cx),
             TaskAction::RevokeFolder => self.revoke_folder(agent, cx),
@@ -2094,6 +2097,7 @@ impl Agents {
             writing: None,
             named: None,
             tier,
+            saved_logins: None,
             stops: Vec::new(),
             stopped_turns: Vec::new(),
             picked_from: None,
@@ -4061,6 +4065,7 @@ impl Agents {
             writing: None,
             named: None,
             tier,
+            saved_logins: None,
             stops: Vec::new(),
             stopped_turns: Vec::new(),
             picked_from: None,

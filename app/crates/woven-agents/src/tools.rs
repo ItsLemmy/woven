@@ -61,9 +61,12 @@ pub const INSTRUCTIONS: &str = concat!(
     " enforces those limits even with Full access. When ",
     env!("PRODUCT_NAME"),
     " stops a step, don't retry or work around it: say what you were about to do and carry on \
-     with the rest. Only the user can change what a task may do. You can never type into a password field: a sign-in, a 2FA prompt or a \
-     CAPTCHA is the user's to do, so hand the tab to them with hand_off, and take a snapshot \
-     once they hand it back, as its page will have changed. For a file field, call upload: the \
+     with the rest. Only the user can change what a task may do. You can never type into a password field. \
+     When a page asks you to sign in, call sign_in with its tab, once per site: if the user lets \
+     the browser sign in for you, it fills their saved login and submits it, and you never see \
+     the account, the password or a code. Otherwise, and for a 2FA prompt or a CAPTCHA, it's the \
+     user's to do, so hand the tab to them with hand_off, and take a snapshot once they hand it \
+     back, as its page will have changed. For a file field, call upload: the \
      user chooses the file in the page and hands the tab back. If the user puts a step off, its \
      tab stays theirs. Carry on in your other tabs, and only \
      when the task can't go on without that one, ask for it with ask_for_tab, saying why. Use \
@@ -114,8 +117,11 @@ pub static TASK_INSTRUCTIONS: LazyLock<String> = LazyLock::new(|| {
      When you need the user to choose or confirm something, call ask with the question in one \
      short sentence, what they need to know to answer as its context, and up to three short \
      answers when there are a few to pick from. It waits for their answer.\n\n\
-     Never ask for a password, a one-time code or a card number in the conversation. A sign-in, \
-     a 2FA prompt or a CAPTCHA is the user's to do: hand them the tab with hand_off. For a file \
+     Never ask for a password, a one-time code or a card number in the conversation. When a page \
+     asks you to sign in, call sign_in with its tab, once per site: if the user lets the browser \
+     sign in for this task, it fills their saved login and submits it, and you never see the \
+     account, the password or a code. Otherwise, and for a 2FA prompt or a CAPTCHA, it's the \
+     user's to do: hand them the tab with hand_off. For a file \
      field, call upload: the user chooses the file in the page and hands the tab back.\n\n\
      ",
             cookie_banner!(),
@@ -178,7 +184,9 @@ pub const STRAND_INSTRUCTIONS: &str = concat!(
      it. End with what you found, short and plain."
 );
 pub const STRAND: &str = "strand";
-pub const THE_THREADS_OWN: [&str; 8] = [
+pub const SIGN_IN: &str = "sign_in";
+pub const THE_THREADS_OWN: [&str; 9] = [
+    SIGN_IN,
     "title",
     "ask",
     "finish",
@@ -1185,6 +1193,18 @@ fn shared() -> Value {
             "annotations": { "readOnlyHint": true, "openWorldHint": false },
         },
         {
+            "name": "sign_in",
+            "title": "Sign in with the saved login",
+            "description": "When the tab's page asks you to sign in, have the browser sign in there with the user's saved login, if the user lets it sign in for you. It fills the page's sign-in form and submits it, and you never see the account, the password or a code. It answers with the page once the form was submitted and is gone: read it to see whether you're in. Or it says it didn't sign in, and then the sign-in is the user's: hand them the tab with hand_off. Call it once per site.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "tab": tab,
+                },
+            },
+            "annotations": acts,
+        },
+        {
             "name": "ask_for_tab",
             "title": "Ask for a tab back",
             "description": "Ask the user to hand back a tab they kept after a handoff, when your task can't go on without it. They kept it on purpose, so say why you need it, and carry on in your other tabs if you can. They're asked in the browser, and this waits for their answer: the tab back, or that they keep it. Don't ask again for a tab they keep.",
@@ -1734,6 +1754,12 @@ fn words(did: &Did, tense: Tense, object: bool) -> String {
             "Couldn't add",
             format!("a file to {}", site("a page")),
         ),
+        SIGN_IN => (
+            "Signing in to",
+            "Signed in to",
+            "Couldn't sign in to",
+            site("a site"),
+        ),
         "read_file" => (
             "Reading",
             "Read",
@@ -1855,6 +1881,7 @@ pub fn step_glyph(tool: &str) -> &'static str {
         "pin_tab" | "unpin_tab" => "icons/pin.svg",
         "ask" => "icons/circle-question-mark.svg",
         "upload" | "read_file" => "icons/file.svg",
+        SIGN_IN => "icons/key-round.svg",
         "thought" => "icons/ellipsis.svg",
         SEARCHED | PROGRAM_SEARCHED => "icons/search.svg",
         _ => "icons/globe.svg",
@@ -2090,6 +2117,7 @@ pub fn describe(action: &str) -> &'static str {
         "stopped by the user" => "You stopped it, which closed its connection",
         "hand_off" => "Handed you a tab",
         "upload" => "Added a file to a page",
+        SIGN_IN => "Signed in with a saved login",
         "read_file" => "Read a file",
         "close_tab" => "Closed a tab",
         "page_dialog" => "Paused: the page shows a dialog",

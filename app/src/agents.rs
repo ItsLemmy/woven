@@ -30,6 +30,7 @@ pub use woven_agents::ready;
 pub use woven_agents::request;
 pub use woven_agents::runner;
 pub use woven_agents::saved_read;
+pub mod saved_logins;
 pub mod scripts;
 pub mod sensitive;
 pub use woven_agents::server;
@@ -106,6 +107,7 @@ pub enum PageAction {
     TypeAt,
     TypeAtSubmit,
     Drag,
+    SignIn,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -596,6 +598,7 @@ pub struct Agents {
     profiles: profiles::Profiles,
     own_downloads: HashMap<u64, (String, u64)>,
     hooks: hooks::Hooks,
+    saved_logins: saved_logins::SavedLogins,
 }
 
 #[derive(Default)]
@@ -903,6 +906,7 @@ impl Agents {
             profiles: Default::default(),
             own_downloads: HashMap::new(),
             hooks: hooks::Hooks::default(),
+            saved_logins: Default::default(),
         }
     }
 
@@ -1055,6 +1059,7 @@ impl Agents {
         self.switches
             .page_tools
             .store(page_tools != Some(false), SeqCst);
+        self.saved_logins = saved_logins::SavedLogins::read(saved.get("saved_logins"));
         self.scripts = saved
             .get("scripts")
             .and_then(Value::as_bool)
@@ -3905,6 +3910,9 @@ impl Agents {
         if let Some(act) = self.in_flight.describing.remove(&request) {
             return self.file_field_described(act, text, error, cx);
         }
+        if let Some(signing) = self.signing_in(request) {
+            return self.signed_in(signing, error.is_none(), cx);
+        }
         if let Some(pointing) = self.in_flight.pointing.remove(&request) {
             return self.pointed(pointing, text, error, cx);
         }
@@ -4890,6 +4898,7 @@ impl Agents {
             "profiles_off": self.profiles.saved(),
             "folders": self.folders.saved(),
             "hooks": self.hooks.saved(),
+            "saved_logins": self.saved_logins.saved(),
         });
         if let Err(error) = clients::write_private(path, saved.to_string().as_bytes()) {
             log!("couldn't save the agents' settings: {error}");

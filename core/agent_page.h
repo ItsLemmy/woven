@@ -96,6 +96,7 @@ class AgentPage : public content::WebContentsObserver,
     secure_connections_rule::Asked asked;
     bool sent = false;
     std::string agent;
+    std::vector<int64_t> filled;
   };
   using Reply = base::OnceCallback<void(const base::DictValue* result)>;
   using Then = base::OnceCallback<void(std::optional<gfx::RectF>)>;
@@ -266,6 +267,9 @@ class AgentPage : public content::WebContentsObserver,
 
   void FileField();
   void FillField();
+  void SignIn();
+  void SubmitSignIn(int64_t password);
+  void FailSignIn();
   using FieldRead = base::OnceCallback<void(std::optional<FileFieldNow> now, std::string label)>;
   void ReadField(int slot, int node, FieldRead then);
   content::RenderFrameHost* FrameById(const std::string& id);

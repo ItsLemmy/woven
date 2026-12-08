@@ -2,7 +2,7 @@ use super::*;
 use crate::agents::access::IN_USE_ANSWERS;
 use crate::agents::tier::IN_USE_TOLD;
 
-const REFUSED: [&str; 10] = [
+const REFUSED: [&str; 11] = [
     "navigate",
     "click",
     "type",
@@ -13,6 +13,7 @@ const REFUSED: [&str; 10] = [
     "type_at",
     "drag",
     "use_offered_tool",
+    tools::SIGN_IN,
 ];
 
 const THREADS_REFUSED: [&str; 2] = [tools::SEARCHED, tools::STRAND];

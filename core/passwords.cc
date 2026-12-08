@@ -27,6 +27,7 @@
 #include "components/password_manager/core/browser/ui/credential_ui_entry.h"
 #include "net/base/registry_controlled_domains/registry_controlled_domain.h"
 #include "url/gurl.h"
+#include "url/url_constants.h"
 
 namespace browser_core {
 
@@ -227,6 +228,31 @@ std::vector<Passwords::Login> Passwords::ForPage(const GURL& url) {
   return logins;
 }
 
+void Passwords::WhenReady(base::OnceClosure then) {
+  if (ready_) {
+    std::move(then).Run();
+    return;
+  }
+  when_ready_.push_back(std::move(then));
+}
+
+std::vector<std::pair<std::u16string, std::u16string>> Passwords::ExactFor(const GURL& url) {
+  std::vector<std::pair<std::u16string, std::u16string>> logins;
+  if (!ready_ || !url.SchemeIs(url::kHttpsScheme)) {
+    return logins;
+  }
+  const std::string realm = password_manager_util::GetSignonRealm(url);
+  for (const CredentialUIEntry& credential : presenter_.GetSavedPasswords()) {
+    const bool exact = std::ranges::any_of(
+        credential.facets, [&realm](const auto& facet) { return facet.signon_realm == realm; });
+    if (exact && !credential.blocked_by_user && !credential.password.empty() &&
+        !credential.federation_origin.IsValid()) {
+      logins.emplace_back(credential.username, credential.password.value());
+    }
+  }
+  return logins;
+}
+
 std::vector<Passwords::Login> Passwords::All() {
   std::vector<Login> logins;
   for (const CredentialUIEntry& credential : presenter_.GetSavedPasswords()) {
@@ -244,6 +270,11 @@ void Passwords::OnSavedPasswordsChanged(const password_manager::PasswordStoreCha
   ready_ = true;
   if (first && !import_path_.empty()) {
     StartImport();
+  }
+  if (first) {
+    for (base::OnceClosure& then : std::exchange(when_ready_, {})) {
+      std::move(then).Run();
+    }
   }
   Changed();
 }
