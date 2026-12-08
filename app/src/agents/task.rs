@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use super::files::{self, Given, Names, Never, Picked, never_grantable};
 use super::helpers::{self, Helpers};
+use super::hooks::HookEvent;
 use super::picture::Picture;
 use super::ready::{Found, Ready};
 use super::runner::{self, Cli, Failure, Launch, Out, Process};
@@ -498,7 +499,7 @@ impl Session {
 }
 
 impl Task {
-    fn shown_title(&self) -> SharedString {
+    pub(super) fn shown_title(&self) -> SharedString {
         handed::titled(self.title.clone(), self.sends.first())
     }
 
@@ -2688,6 +2689,7 @@ impl Agents {
                 }
                 if rests {
                     self.thread_rests(&agent);
+                    self.hook(HookEvent::TaskEnded, &agent, (0, 0), cx);
                 }
                 self.keep_ended(&agent, cx);
                 self.send_next_queued(&agent, cx);
@@ -2776,13 +2778,18 @@ impl Agents {
             self.tasks.limits.insert(cli, resets.clone());
         }
         self.hand_all_back(agent, cx);
+        let mut ends = false;
         if let Some(task) = self.task_mut(agent) {
+            ends = task.ended.is_none();
             task.state = state;
             task.end(SystemTime::now());
             task.waiting = None;
             task.writing = None;
         }
         self.thread_rests(agent);
+        if ends {
+            self.hook(HookEvent::TaskEnded, agent, (0, 0), cx);
+        }
         self.keep_ended(agent, cx);
         self.forget_waiting(agent, None, cx);
         match needs_update {
@@ -3136,6 +3143,7 @@ impl Agents {
         }
         self.you_stopped(agent, cx);
         self.thread_rests(agent);
+        self.hook(HookEvent::TaskEnded, agent, (0, 0), cx);
         self.keep_ended(agent, cx);
         self.stop_agent(agent, cx);
         cx.notify();
@@ -4319,7 +4327,7 @@ impl Agents {
         }
     }
 
-    pub(super) fn session_stopped(&mut self, agent: &str, cx: &App) {
+    pub(super) fn session_stopped(&mut self, agent: &str, cx: &mut Context<Self>) {
         let now = Instant::now();
         let mut stopped = Vec::new();
         let live = (self.tasks.tasks.iter_mut()).filter(|task| {
@@ -4339,6 +4347,7 @@ impl Agents {
         }
         for key in stopped {
             self.you_stopped(&key, cx);
+            self.hook(HookEvent::TaskEnded, &key, (0, 0), cx);
         }
     }
 
@@ -4520,6 +4529,7 @@ impl Agents {
         for agent in members {
             self.command_gone(&agent, cx);
         }
+        self.hook(HookEvent::TaskEnded, key, (0, 0), cx);
         cx.notify();
     }
 
@@ -4727,6 +4737,7 @@ impl Agents {
                 };
                 task.asking = Some((number, reply));
                 self.thread_rests(agent);
+                self.hook(HookEvent::AgentAsked, agent, (0, 0), cx);
                 self.note(agent, 0, "ask", "", "");
             }
             "finish" => {
@@ -4789,6 +4800,7 @@ impl Agents {
                 };
                 task.end(SystemTime::now());
                 self.thread_rests(agent);
+                self.hook(HookEvent::TaskEnded, agent, (0, 0), cx);
                 self.keep_ended(agent, cx);
                 self.note(agent, 0, "finish", &site, "");
                 _ = reply.send(ToolResult::text(

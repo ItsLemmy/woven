@@ -12,10 +12,10 @@ use woven_agents::tier::Tier;
 use woven_ui::field::{Effort, ModelChoice};
 use woven_ui::model::{ActivityEntry, SiteGrant, SpaceSummary, SurfaceStyle};
 use woven_ui::settings::{
-    AboutInfo, AddressPill, AppStarts, ArchiveAfter, Change, Choice, LinkRule, ListedSite, Notify,
-    PageZoom, Pref, Preferences, Profile, ProfilePrefs, Provider, ReleaseTrack, Request,
-    SearchEngine, SettingsHost, SettingsRoom, SettingsState, SettingsView, Sidebar, SiteList,
-    SiteLists, Startup,
+    AboutInfo, AddressPill, AppStarts, ArchiveAfter, Change, Choice, HookRow, LinkRule, ListedSite,
+    NOT_RUN, Notify, PageZoom, Pref, Preferences, Profile, ProfilePrefs, Provider, ReleaseTrack,
+    Request, SearchEngine, SettingsHost, SettingsRoom, SettingsState, SettingsView, Sidebar,
+    SiteList, SiteLists, Startup,
 };
 
 use crate::account::{self, Status};
@@ -241,6 +241,7 @@ pub struct LiveAgents {
     pub chosen_model: Option<Arc<str>>,
     pub activity: Vec<ActivityEntry>,
     pub grants: Vec<SiteGrant>,
+    pub hooks: Vec<HookRow>,
     pub others_start: Tier,
     pub starts: AppStarts,
 }
@@ -257,6 +258,7 @@ impl Default for LiveAgents {
             chosen_model: None,
             activity: Vec::new(),
             grants: Vec::new(),
+            hooks: Vec::new(),
             others_start: Tier::default(),
             starts: AppStarts::default(),
         }
@@ -443,6 +445,23 @@ pub fn activity_entry(activity: &agents::Activity, name: &str, now: SystemTime) 
     }
 }
 
+pub fn hook_row(hook: &agents::hooks::Hook, now: SystemTime) -> HookRow {
+    use agents::hooks::Last;
+    let ago = |at| agents::ago(at, now).to_lowercase();
+    let status = match (&hook.last, hook.running) {
+        (_, 1..) => "Running…".to_string(),
+        (None, _) => NOT_RUN.to_string(),
+        (Some(Last::Ran(at)), _) => format!("Last ran {}", ago(*at)),
+        (Some(Last::Failed(at, why)), _) => format!("Failed {}: {why}", ago(*at)),
+    };
+    HookRow {
+        id: hook.id,
+        event: hook.event,
+        command: hook.command.as_str().into(),
+        status: status.into(),
+    }
+}
+
 pub fn build_settings_snapshot(live: &Live) -> SettingsState {
     let spaces = (live.spaces.iter())
         .map(|space| SpaceSummary {
@@ -532,6 +551,7 @@ pub fn build_settings_snapshot(live: &Live) -> SettingsState {
     state.providers = agents.providers.clone();
     state.models = agents.models.clone();
     state.grants = agents.grants.clone();
+    state.hooks = agents.hooks.clone();
     state.activity = agents.activity.clone();
     state.is_default = live.is_default;
     state.account = live.account.signed_in();
@@ -552,6 +572,7 @@ pub fn carry(state: &mut SettingsState, fresh: SettingsState) {
     state.providers = fresh.providers;
     state.models = fresh.models;
     state.grants = fresh.grants;
+    state.hooks = fresh.hooks;
     state.activity = fresh.activity;
     state.is_default = fresh.is_default;
     state.account = fresh.account;
@@ -598,6 +619,8 @@ pub enum AgentEdit {
     Fence { profile: Arc<str>, site: Arc<str> },
     Unfence { profile: Arc<str>, site: Arc<str> },
     Unmark { profile: Arc<str>, site: Arc<str> },
+    AddHook(agents::hooks::HookEvent, Arc<str>),
+    RemoveHook(u64),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -821,6 +844,10 @@ pub fn route(action: SettingsAction) -> Effect {
                 Effect::Ungrant(profile.clone(), *list, key.clone())
             }
             Change::LinkRules => Effect::LinkRules(state.link_rules.clone()),
+            Change::AddHook { event, command } => {
+                Effect::Agents(AgentEdit::AddHook(*event, command.clone()))
+            }
+            Change::RemoveHook(id) => Effect::Agents(AgentEdit::RemoveHook(*id)),
         },
         SettingsAction::Request(request) => match request {
             Request::Pref(pref) => request_effect(*pref),
@@ -1062,6 +1089,9 @@ fn live_agents(cx: &App) -> LiveAgents {
             never: !may,
         })
         .collect();
+    let hooks = (agents.hooks().iter())
+        .map(|hook| hook_row(hook, now))
+        .collect();
     let start = |client: Client| {
         (agents.is_connected(client) || agents.is_stale(client)).then(|| agents.starts_at(client))
     };
@@ -1081,6 +1111,7 @@ fn live_agents(cx: &App) -> LiveAgents {
         chosen_model,
         activity,
         grants,
+        hooks,
         others_start: agents.others_start(),
         starts,
     }
@@ -1185,6 +1216,8 @@ fn edit_agents(edit: AgentEdit, cx: &mut App) {
         AgentEdit::OthersStart(tier) => agents.set_others_start(tier, cx),
         AgentEdit::StartsAt(client, tier) => agents.set_starts_at(client, tier, cx),
         AgentEdit::Revoke { agent, site } => agents.revoke(&agent, Some(&site), cx),
+        AgentEdit::AddHook(event, command) => _ = agents.add_hook(event, &command, cx),
+        AgentEdit::RemoveHook(id) => agents.remove_hook(id, cx),
         AgentEdit::Fence { profile, site } => {
             if let Some(folder) = agents.folder_named(&profile) {
                 agents.fence(&folder, &site, cx);
