@@ -111,6 +111,7 @@
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_view_delegate.h"
 #include "content/public/browser/webid/identity_request_dialog_controller.h"
+#include "content/public/common/child_process_id.h"
 #include "content/public/common/content_features.h"
 #include "content/public/common/content_switches.h"
 #include "net/ssl/client_cert_identity.h"
@@ -502,7 +503,7 @@ class ContentBrowserClient : public ChromeContentBrowserClient {
 
   base::OnceClosure SelectClientCertificate(
       content::BrowserContext* context,
-      int process_id,
+      content::ChildProcessId process_id,
       content::WebContents* contents,
       net::SSLCertRequestInfo* request,
       net::ClientCertIdentityList certificates,
