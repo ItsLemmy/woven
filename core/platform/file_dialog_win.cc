@@ -156,7 +156,9 @@ class Closer : public FileDialogCloser, public content::ServiceProcessHost::Obse
 
 std::unique_ptr<FileDialogCloser> EndFileDialog(ui::SelectFileDialog& dialog,
                                                 gfx::NativeWindow owner,
-                                                bc_id field) {
+                                                bc_id field,
+                                                base::TimeDelta open_for,
+                                                base::OnceClosure ended) {
   aura::WindowTreeHost* host = owner ? owner->GetHost() : nullptr;
   const HWND root = host ? ::GetAncestor(host->GetAcceleratedWidget(), GA_ROOT) : nullptr;
   LOG(ERROR) << "browser: file field " << field << " closing its dialog";
