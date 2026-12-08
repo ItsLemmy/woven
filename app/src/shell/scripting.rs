@@ -94,6 +94,12 @@ impl Shell {
         true
     }
 
+    pub fn close_split_of(&mut self, tab: u64, cx: &mut Context<Self>) {
+        if self.panes(tab).len() > 1 {
+            self.close_tab(tab, true, cx);
+        }
+    }
+
     pub fn run_on(&mut self, tab: u64, command: Command, cx: &mut Context<Self>) {
         if tab == 0 || tab == self.selected {
             return self.run(command, "ui2", cx);
