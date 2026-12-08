@@ -175,11 +175,11 @@ function Privacy() {
       <section id="threads">
         <h2>Threads</h2>
         <p>
-          A thread runs on your own assistant. With Claude, woven starts the Claude Code app on
-          your computer, which signs you in itself. With ChatGPT, you sign in on OpenAI’s own page
-          and woven keeps the token OpenAI gives it in a file only your user can read on this
-          computer, renews it when it runs out, and deletes it when you sign out. woven never sees
-          your password, never shows or logs the token, and never syncs it.
+          A thread runs on your own assistant. With Claude, woven starts the Claude Code app on your
+          computer, which signs you in itself. With ChatGPT, you sign in on OpenAI’s own page and
+          woven keeps the token OpenAI gives it in a file only your user can read on this computer,
+          renews it when it runs out, and deletes it when you sign out. woven never sees your
+          password, never shows or logs the token, and never syncs it.
         </p>
         <p>
           While a thread works, its app sends Anthropic or OpenAI what you ask, and what the thread

@@ -32,8 +32,8 @@ function Threads() {
               <p>
                 In the command bar (⌘T), ⇥ opens a thread’s composer in its place, and ⇥ again goes
                 back to searching. Write what you want, pick how far it may go, and press ↩ to hand
-                it to your own Claude or ChatGPT, on your own account. The page
-                you’re on goes with the task.
+                it to your own Claude or ChatGPT, on your own account. The page you’re on goes with
+                the task.
               </p>
               <p>Turn it on in Settings › Threads, with “Let your threads use woven”.</p>
             </>

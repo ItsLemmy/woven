@@ -53,8 +53,8 @@ function Terms() {
         <h2>Your assistant</h2>
         <p>
           Threads run on Claude, through the Claude Code app on your computer, or on ChatGPT,
-          through Sign in with ChatGPT, under your own account with Anthropic or OpenAI. That company’s terms cover the account
-          and what you ask of it; woven isn’t a party to them.
+          through Sign in with ChatGPT, under your own account with Anthropic or OpenAI. That
+          company’s terms cover the account and what you ask of it; woven isn’t a party to them.
         </p>
         <p>
           A thread works in your browser, signed in where you are, so what it does on a site is done

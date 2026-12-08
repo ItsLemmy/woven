@@ -121,8 +121,7 @@ export function PlatformPage({ id }: { id: Id }) {
           <div>
             <dt>Threads</dt>
             <dd>
-              Threads run on Claude or ChatGPT, with the account you already have, signed in as
-              you.
+              Threads run on Claude or ChatGPT, with the account you already have, signed in as you.
             </dd>
           </div>
           <div>
