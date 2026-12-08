@@ -111,7 +111,7 @@ int64_t LoadInTab(bc_id id,
   base::WeakPtr<content::NavigationHandle> started;
   browser_core::Tab::FromWebContents(contents)->Load(url, [&] {
     NavigateParams params(tab->GetBrowserWindowInterface(), url, transition);
-    params.disposition = WindowOpenDisposition::CURRENT_TAB;
+    params.disposition = WindowOpenDisposition::kCurrentTab;
     params.source_contents = contents;
     params.url_typed_with_http_scheme = typed_http;
     if (!new_group) {

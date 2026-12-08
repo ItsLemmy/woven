@@ -151,7 +151,7 @@ void OpenBlockedPopups(content::WebContents* contents) {
   const blocked_content::PopupBlockerTabHelper::PopupIdMap blocked =
       helper->GetBlockedPopupRequests();
   for (const auto& [id, url] : blocked) {
-    helper->ShowBlockedPopup(id, WindowOpenDisposition::CURRENT_TAB);
+    helper->ShowBlockedPopup(id, WindowOpenDisposition::kCurrentTab);
   }
 }
 
@@ -353,7 +353,8 @@ void SiteControls::ShowCertificate(bc_id tab) {
   content::WebContents* contents = Tab::FromId(tab);
   net::X509Certificate* certificate = contents ? CertificateOf(contents) : nullptr;
   if (certificate) {
-    ShowCertificateViewer(contents, contents->GetTopLevelNativeWindow(), certificate);
+    ShowCertificateViewer(contents, contents->GetTopLevelNativeWindow(), certificate,
+                          CertificateViewerEntrypoint::kPageInfo);
   }
 }
 

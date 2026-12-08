@@ -8,13 +8,13 @@
 
 #include "base/functional/callback_helpers.h"
 #include "base/memory/weak_ptr.h"
-#include "components/performance_manager/public/execution_context_priority/execution_context_priority.h"
-#include "components/performance_manager/public/execution_context_priority/priority_voting_system.h"
 #include "components/performance_manager/public/graph/page_node.h"
+#include "components/performance_manager/public/priority/priority.h"
+#include "components/performance_manager/public/priority/priority_voting_system.h"
 
 namespace browser_core {
 
-class AgentJobVoter : public performance_manager::execution_context_priority::PriorityVoter,
+class AgentJobVoter : public performance_manager::priority::PriorityVoter,
                       public performance_manager::PageNodeObserver {
  public:
   static const char kReason[];
@@ -33,9 +33,8 @@ class AgentJobVoter : public performance_manager::execution_context_priority::Pr
   void UserLoadStarted(const performance_manager::PageNode* page);
   void UserLoadEnded(const performance_manager::PageNode* page);
 
-  void InitializeOnGraph(
-      performance_manager::Graph* graph,
-      performance_manager::execution_context_priority::VotingChannel voting_channel) override;
+  void InitializeOnGraph(performance_manager::Graph* graph,
+                         performance_manager::priority::VotingChannel voting_channel) override;
   void TearDownOnGraph(performance_manager::Graph* graph) override;
 
   void OnBeforePageNodeRemoved(const performance_manager::PageNode* page) override;
@@ -44,7 +43,7 @@ class AgentJobVoter : public performance_manager::execution_context_priority::Pr
   void GiveVote(const performance_manager::PageNode* page);
   void TakeVote(const performance_manager::PageNode* page);
 
-  performance_manager::execution_context_priority::VotingChannel voting_channel_;
+  performance_manager::priority::VotingChannel voting_channel_;
   std::map<const performance_manager::PageNode*, int> working_;
   std::set<const performance_manager::PageNode*> user_loads_;
 };
