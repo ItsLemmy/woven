@@ -234,7 +234,7 @@ jobs:
     timeout-minutes: 360
     permissions:
       contents: read
-      actions: read
+      actions: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -353,8 +353,44 @@ jobs:
           sudo mkdir /mnt/work
           sudo chown "$USER" /mnt/work
 
+      - id: ccache
+        if: steps.pack.outputs.run == '' || steps.check.outputs.full
+        name: Restore ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: core-linux-ccache-${{ hashFiles('engine/pins.ini') }}-${{ github.sha }}
+          restore-keys: core-linux-ccache-${{ hashFiles('engine/pins.ini') }}-
+
       - if: steps.pack.outputs.run == '' || steps.check.outputs.full
-        run: engine/check-linux.sh /mnt/work
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/ccache
+        run: |
+          command -v ccache >/dev/null || sudo apt-get install -y -qq --no-install-recommends ccache ||
+            { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ccache; }
+          ccache --version | head -1
+          mkdir -p "$CCACHE_DIR"
+          engine/check-linux.sh /mnt/work
+
+      - name: Keep one ccache
+        if: >-
+          (steps.pack.outputs.run == '' || steps.check.outputs.full) && github.event_name == 'push'
+          && github.ref == 'refs/heads/main' && steps.ccache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ${{ steps.ccache.outputs.cache-primary-key }}
+      - if: >-
+          (steps.pack.outputs.run == '' || steps.check.outputs.full) && github.event_name == 'push'
+          && github.ref == 'refs/heads/main' && steps.ccache.outputs.cache-hit != 'true'
+        name: Drop older ccaches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEEP: ${{ steps.ccache.outputs.cache-primary-key }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?key=core-linux-ccache-&per_page=100" \
+            --jq '.actions_caches[] | select(.key != $ENV.KEEP) | .id' |
+            while read -r id; do gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" --silent || true; done
       - if: github.event_name != 'pull_request' || steps.pack.outputs.run == '' || steps.check.outputs.full
         uses: ./.github/actions/tree-proof
         with:
