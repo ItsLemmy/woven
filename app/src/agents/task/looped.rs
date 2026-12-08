@@ -91,16 +91,9 @@ impl Agents {
             model: model.into(),
         };
         let other_road = (self.tasks.kept.of(agent)).map(|record| record.road != road);
-        let root = self.kept_root().filter(|_| !self.private_thread(agent));
-        match (root, other_road) {
-            (Some(_), None) => self.kept_started(agent, road, &kept::Keep::New(kept::Id::new())),
-            (Some(root), Some(true)) => {
-                if let Some(record) = self.tasks.kept.of_mut(agent) {
-                    record.road = road;
-                }
-                self.tasks.kept.write(&root);
-            }
-            _ => {}
+        let keeps = self.kept_root().is_some() && !self.private_thread(agent);
+        if keeps && other_road != Some(false) {
+            self.kept_started(agent, road, &kept::Keep::New(kept::Id::new()), cx);
         }
         let Some(task) = self.task(agent) else {
             return false;

@@ -617,3 +617,30 @@ fn removing_a_boxed_threads_folders_asks_the_assistant_nothing() {
     assert!(theirs.join("conversation.jsonl").exists());
     assert!(remove_projects(&[own], &root, &id));
 }
+
+#[test]
+fn a_switch_hands_back_the_old_session_and_keeps_the_card() {
+    let (mut kept, old, new) = (Kept::default(), Id::new(), Id::new());
+    kept.hold("task-1", Cli::Claude, old.clone(), "Default", STARTED);
+    let card = kept.of("task-1").unwrap().card.clone();
+    let project = PathBuf::from("/made/up/projects/one");
+    kept.of_mut("task-1")
+        .unwrap()
+        .projects
+        .push(project.clone());
+    assert_eq!(
+        kept.switch("task-1", Road::Program(Cli::Codex), new.clone()),
+        Some((old.clone(), Road::Program(Cli::Claude), vec![project]))
+    );
+    let record = kept.of("task-1").unwrap();
+    assert_eq!(
+        (&record.id, &record.road, &record.card),
+        (&new, &Road::Program(Cli::Codex), &card)
+    );
+    assert!(kept.projects_of(&new).is_empty());
+    assert_eq!(kept.projects_of(&old), Vec::<PathBuf>::new());
+    assert_eq!(
+        kept.switch("task-2", Road::Program(Cli::Codex), Id::new()),
+        None
+    );
+}

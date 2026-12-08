@@ -13020,6 +13020,7 @@ mod tasks {
             efforts: &["brisk", "thorough"],
             effort_defaults: &[("Glide 3", "thorough"), ("Wade", "brisk")],
             images_in: true,
+            context: 0,
         };
         let named = |list: &[(&str, &str)]| -> Vec<(String, String)> {
             (list.iter())
