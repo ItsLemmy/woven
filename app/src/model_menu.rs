@@ -12,6 +12,8 @@ pub struct TaskAgent {
     pub default_id: Option<String>,
     pub models: Vec<(String, String)>,
     pub efforts: Vec<(String, Vec<&'static str>)>,
+    pub effort_defaults: Vec<(String, &'static str)>,
+    pub mark: Option<MakerMark>,
     pub resets: Option<SharedString>,
 }
 
@@ -55,6 +57,13 @@ pub fn account_agents(accounts: &[crate::agents::turns::run::Account]) -> Vec<Ta
                     (model.id.clone(), levels.collect())
                 })
                 .collect(),
+            effort_defaults: (account.models.iter())
+                .filter_map(|model| {
+                    let default = crate::agents::task::level(model.caps.effort.as_deref()?)?;
+                    Some((model.id.clone(), default))
+                })
+                .collect(),
+            mark: crate::agents::provider::mark(account.wire.maker()),
             resets: None,
         }
     };
@@ -70,6 +79,8 @@ pub fn offered(agents: &crate::agents::Agents) -> TaskAgents {
         default_id: agents.task_default_id(agent.cli).map(str::to_string),
         models: agents.task_models(agent.cli),
         efforts: vec![(String::new(), agent.cli.caps().efforts.to_vec())],
+        effort_defaults: Vec::new(),
+        mark: None,
         resets: agent.resets,
     });
     let accounts = account_agents(agents.loop_accounts());
@@ -99,7 +110,9 @@ pub fn thread_choices(
 }
 
 pub fn mark(agent: &TaskAgent) -> Option<MakerMark> {
-    crate::agents::provider::mark(&agent.id)
+    agent
+        .mark
+        .or_else(|| crate::agents::provider::mark(&agent.id))
 }
 
 pub fn next_model(picked: Option<&(SharedString, String)>, agent: &TaskAgent) -> String {
@@ -326,6 +339,9 @@ pub fn effort_default_on(agent: &TaskAgent, model: &str) -> Option<&'static str>
         true => agent.default_id.as_deref()?,
         false => model,
     };
+    if let Some((_, level)) = agent.effort_defaults.iter().find(|(each, _)| each == id) {
+        return Some(level);
+    }
     let (_, name) = agent.models.iter().find(|(each, _)| each == id)?;
     crate::agents::provider::caps(&agent.id)?.effort_default(name)
 }
@@ -391,15 +407,7 @@ mod tests {
         assert_eq!(picks[1], None);
         assert!(items[4].checked && !items[1].checked);
         assert_eq!(picks[4], Some("max"));
-        assert!(
-            effort_choices(
-                crate::agents::runner::Cli::Codex.efforts(),
-                None,
-                Some("max")
-            )
-            .0
-            .is_empty()
-        );
+        assert!(effort_choices(&[], None, Some("max")).0.is_empty());
     }
 
     #[test]

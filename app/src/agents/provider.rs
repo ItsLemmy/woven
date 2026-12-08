@@ -7,13 +7,13 @@ pub use woven_agents::provider::*;
 
 pub fn mark(id: &str) -> Option<MakerMark> {
     match id {
-        "claude" => Some(MakerMark {
+        "claude" | "anthropic" => Some(MakerMark {
             path: "makers/claude-spark.svg",
             size: CLAUDE_MARK,
             light: CLAUDE_MARK_INK,
             dark: CLAUDE_MARK_INK,
         }),
-        "codex" => Some(MakerMark {
+        "openai" => Some(MakerMark {
             path: "makers/openai-blossom.svg",
             size: OPENAI_MARK,
             light: OPENAI_MARK_LIGHT,
@@ -25,6 +25,14 @@ pub fn mark(id: &str) -> Option<MakerMark> {
             light: OPENAI_MARK_LIGHT,
             dark: OPENAI_MARK_DARK,
         }),
+        _ => None,
+    }
+}
+
+pub fn maker_of(maker: &str) -> Option<(&'static str, &'static str, f32)> {
+    match maker {
+        "anthropic" => Some(("Anthropic", "makers/claude-spark.svg", 15.)),
+        "openai" => Some(("OpenAI", "makers/openai-blossom.svg", 26.)),
         _ => None,
     }
 }

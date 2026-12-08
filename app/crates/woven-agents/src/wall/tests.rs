@@ -62,7 +62,6 @@ fn built_given(
     let cli_home = given(
         "cli_home",
         match cli {
-            Cli::Codex => made.at("home/.codex"),
             Cli::Claude => made.at("home/.claude"),
             Cli::Agy => made.at("home/.gemini"),
         },
@@ -144,10 +143,13 @@ fn a_programs_folder_is_read_whole_only_where_no_folder_of_the_users_is() {
 fn a_sign_in_that_is_a_link_isnt_boxed_and_leaves_no_place() {
     let made = Made::new("sign-in");
     std::fs::write(made.at("elsewhere.json"), "").unwrap();
-    std::os::unix::fs::symlink(made.at("elsewhere.json"), made.at("home/.codex/auth.json"))
-        .unwrap();
+    std::os::unix::fs::symlink(
+        made.at("elsewhere.json"),
+        made.at("home/.claude/.credentials.json"),
+    )
+    .unwrap();
     assert_eq!(
-        built_as(&made, Cli::Codex, false, None).unwrap_err(),
+        built_as(&made, Cli::Claude, false, None).unwrap_err(),
         WallRefused::Failed(SIGN_IN_LINK.into())
     );
     assert_eq!(made.places(), 0);
@@ -282,7 +284,7 @@ fn claude_code_runs_in_its_box_or_where_no_sandbox_is() {
         Err(Unavailable::NoSandbox),
         Err(Unavailable::NotBuilt),
     ] {
-        assert_eq!(runs(Cli::Codex, available), Runs::Unboxed);
+        assert_eq!(runs(Cli::Agy, available), Runs::Unboxed);
     }
 }
 

@@ -1,7 +1,6 @@
 use std::time::Instant;
 
 use super::*;
-use crate::agents::codex;
 use crate::agents::model::{Caps, Delta, Part, Stop};
 use crate::agents::task::{Line, Trace, TraceItem};
 use crate::agents::turns::{Step, Turns};
@@ -9,11 +8,11 @@ use crate::agents::turns::{Step, Turns};
 #[derive(Clone, Copy, Debug)]
 enum Road {
     Claude,
-    Codex,
+    Agy,
     Loop,
 }
 
-const ROADS: [Road; 3] = [Road::Claude, Road::Codex, Road::Loop];
+const ROADS: [Road; 3] = [Road::Claude, Road::Agy, Road::Loop];
 
 fn launch(cli: Cli) -> runner::Launch {
     runner::Launch {
@@ -44,12 +43,15 @@ fn claude(lines: &[Value]) -> Vec<Out> {
         .collect()
 }
 
-fn codex(lines: &[Value]) -> Vec<Out> {
-    let (state, stdin) = (codex::State::default(), std::sync::Mutex::new(None));
-    let launch = launch(Cli::Codex);
+fn agy(lines: &[Value]) -> Vec<Out> {
+    let mut turn = runner::Turn::of(&launch(Cli::Agy));
     (lines.iter())
-        .flat_map(|line| codex::read(line, &state, &stdin, &launch))
+        .flat_map(|line| runner::agy_read(line, &mut turn).0)
         .collect()
+}
+
+fn agy_step(step: Value) -> Value {
+    json!({ "event": "step_update", "step_update": step })
 }
 
 fn looped(deltas: Vec<Delta>) -> Vec<Out> {
@@ -77,8 +79,9 @@ impl Road {
         match self {
             Road::Claude => claude(&[json!({ "type": "stream_event",
                 "event": { "type": "message_start", "message": {} } })]),
-            Road::Codex => codex(&[json!({ "method": "turn/started",
-                "params": { "turn": { "id": "u1" } } })]),
+            Road::Agy => agy(&[json!({ "event": "init", "init": { "tools": [
+                format!("mcp__{}__list_tabs", runner::SERVER),
+            ] } })]),
             Road::Loop => looped(Vec::new()),
         }
     }
@@ -91,8 +94,12 @@ impl Road {
                 { "type": "tool_use", "name": format!("mcp__{}__list_tabs", runner::SERVER),
                   "input": {} },
             ] } })]),
-            Road::Codex => codex(&[json!({ "method": "item/completed",
-                "params": { "item": { "type": "agentMessage", "text": words } } })]),
+            Road::Agy => agy(&[
+                agy_step(json!({ "step_type": "agent_response", "state": "DONE",
+                    "text_delta": words })),
+                agy_step(json!({ "step_type": "tool", "state": "RUNNING",
+                    "tool_name": format!("mcp__{}__list_tabs", runner::SERVER) })),
+            ]),
             Road::Loop => looped(vec![
                 Delta::Text(words.into()),
                 Delta::Call {
@@ -114,11 +121,10 @@ impl Road {
                 json!({ "type": "result", "subtype": "success", "is_error": false,
                     "result": words }),
             ]),
-            Road::Codex => codex(&[
-                json!({ "method": "item/completed",
-                    "params": { "item": { "type": "agentMessage", "text": words } } }),
-                json!({ "method": "turn/completed",
-                    "params": { "turn": { "id": "u1", "status": "completed" } } }),
+            Road::Agy => agy(&[
+                agy_step(json!({ "step_type": "agent_response", "state": "DONE",
+                    "text_delta": words })),
+                json!({ "event": "result", "result": { "status": "SUCCESS" } }),
             ]),
             Road::Loop => looped(vec![Delta::Text(words.into()), Delta::Ended(Stop::Done)]),
         }

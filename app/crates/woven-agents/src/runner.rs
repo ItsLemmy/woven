@@ -17,21 +17,15 @@ use super::wall::{Wall, WallRefused, leftovers};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cli {
     Claude,
-    Codex,
     Agy,
 }
 
 impl Cli {
-    pub const ALL: [Cli; 3] = [Cli::Claude, Cli::Codex, Cli::Agy];
-
-    pub fn switches_model(self) -> bool {
-        matches!(self, Cli::Codex)
-    }
+    pub const ALL: [Cli; 2] = [Cli::Claude, Cli::Agy];
 
     pub fn id(self) -> &'static str {
         match self {
             Cli::Claude => "claude",
-            Cli::Codex => "codex",
             Cli::Agy => "agy",
         }
     }
@@ -51,7 +45,6 @@ impl Cli {
     pub fn name(self) -> &'static str {
         match self {
             Cli::Claude => "Claude",
-            Cli::Codex => "Codex",
             Cli::Agy => "Antigravity",
         }
     }
@@ -63,7 +56,6 @@ impl Cli {
     pub fn glyph(self) -> &'static str {
         match self {
             Cli::Claude => "icons/terminal.svg",
-            Cli::Codex => "icons/square-terminal.svg",
             Cli::Agy => "icons/sparkles.svg",
         }
     }
@@ -71,7 +63,6 @@ impl Cli {
     pub fn program(self) -> &'static str {
         match self {
             Cli::Claude => "claude",
-            Cli::Codex => "codex",
             Cli::Agy => "agy",
         }
     }
@@ -179,12 +170,6 @@ impl Running {
             Running::Loop(looped) => looped.effort(),
         }
     }
-
-    pub fn set_model(&mut self, model: &str) {
-        if let Running::Program(process) = self {
-            process.set_model(model);
-        }
-    }
 }
 
 pub struct Process {
@@ -192,7 +177,6 @@ pub struct Process {
     child: Arc<Mutex<Option<Child>>>,
     stdin: Arc<Mutex<Option<ChildStdin>>>,
     id: u32,
-    codex: Option<Arc<super::codex::State>>,
     rising: Arc<AtomicBool>,
     walled: Option<Arc<Wall>>,
     group: bool,
@@ -237,10 +221,6 @@ impl Process {
                 )?;
                 command.args(super::kept::claude_args(claude_args(launch), keep));
             }
-            Cli::Codex => {
-                super::codex::made_home()?;
-                command.arg("app-server");
-            }
             Cli::Agy => {
                 command.args(agy_args(launch));
             }
@@ -262,7 +242,6 @@ impl Process {
         let stdin = Arc::new(Mutex::new(child.stdin.take()));
         let stdout = child.stdout.take().expect("piped");
         let stderr = child.stderr.take().expect("piped");
-        let codex = (launch.cli == Cli::Codex).then(|| Arc::new(super::codex::State::kept(keep)));
         let id = child.id();
         let child = Arc::new(Mutex::new(Some(child)));
         let process = Process {
@@ -270,7 +249,6 @@ impl Process {
             child: child.clone(),
             id,
             stdin: stdin.clone(),
-            codex: codex.clone(),
             rising: still_rising.clone(),
             walled: wall.clone(),
             group,
@@ -285,7 +263,6 @@ impl Process {
                 move || keep_tail(stderr, &said)
             })?;
         let agent = agent.to_string();
-        let codex_launch = launch.clone();
         let mut turn = Turn::of(launch);
         let agy_first = (launch.cli == Cli::Agy).then(|| (stdin.clone(), agy_first(launch, first)));
         let agy_child = child.clone();
@@ -312,11 +289,8 @@ impl Process {
                     let Ok(message) = serde_json::from_str::<Value>(&line) else {
                         continue;
                     };
-                    let outs = match (&codex, &agy_first) {
-                        (Some(state), _) => {
-                            super::codex::read(&message, state, &stdin, &codex_launch)
-                        }
-                        (None, Some((input, first))) => {
+                    let outs = match &agy_first {
+                        Some((input, first)) => {
                             let (outs, verified) = agy_read(&message, &mut turn);
                             if verified && let Err(error) = write_line(input, first) {
                                 log!("browser: agy wasn't given its task: {error}");
@@ -324,7 +298,7 @@ impl Process {
                             }
                             outs
                         }
-                        (None, None) => claude_read(&message, &mut turn),
+                        None => claude_read(&message, &mut turn),
                     };
                     if outs.iter().any(|out| matches!(out, Out::Refused(_))) {
                         end(&child, group, id);
@@ -353,22 +327,12 @@ impl Process {
         let mut process = process;
         let began = match launch.cli {
             Cli::Claude => process.say_with(first, &launch.pictures),
-            Cli::Codex => {
-                let state = process.codex.as_ref().expect("Codex's");
-                super::codex::begin(&process.stdin, state, first, &launch.pictures)
-            }
             Cli::Agy => Ok(()),
         };
         if !walled {
             began?;
         }
         Ok(process)
-    }
-
-    pub fn set_model(&mut self, model: &str) {
-        if let (Cli::Codex, Some(state)) = (self.cli, &self.codex) {
-            super::codex::set_model(state, model);
-        }
     }
 
     pub fn effort(&self) -> Option<&str> {
@@ -380,10 +344,9 @@ impl Process {
     }
 
     pub fn say_with(&mut self, text: &str, pictures: &[Picture]) -> std::io::Result<()> {
-        match (self.cli, &self.codex) {
-            (Cli::Codex, Some(state)) => super::codex::say(&self.stdin, state, text, pictures),
-            (Cli::Agy, _) => write_line(&self.stdin, &agy_said(text)),
-            _ => {
+        match self.cli {
+            Cli::Agy => write_line(&self.stdin, &agy_said(text)),
+            Cli::Claude => {
                 let content = super::picture::claude_content(text, pictures);
                 let message = json!({
                     "type": "user",
@@ -395,10 +358,9 @@ impl Process {
     }
 
     pub fn steer(&mut self, text: &str, pictures: &[Picture]) -> std::io::Result<bool> {
-        match (self.cli, &self.codex) {
-            (Cli::Codex, Some(state)) => super::codex::steer(&self.stdin, state, text, pictures),
-            (Cli::Agy, _) => self.say_with(text, pictures).map(|_| true),
-            _ => {
+        match self.cli {
+            Cli::Agy => self.say_with(text, pictures).map(|_| true),
+            Cli::Claude => {
                 self.interrupt();
                 self.say_with(text, pictures).map(|_| true)
             }
@@ -428,17 +390,14 @@ impl Process {
             end(&self.child, false, self.id);
             return;
         }
-        let sent = match (self.cli, &self.codex) {
-            (Cli::Codex, Some(state)) => super::codex::interrupt(&self.stdin, state),
-            _ => write_line(
-                &self.stdin,
-                &json!({
-                    "type": "control_request",
-                    "request_id": format!("stop-{}", self.id),
-                    "request": { "subtype": "interrupt" },
-                }),
-            ),
-        };
+        let sent = write_line(
+            &self.stdin,
+            &json!({
+                "type": "control_request",
+                "request_id": format!("stop-{}", self.id),
+                "request": { "subtype": "interrupt" },
+            }),
+        );
         if let Err(error) = sent {
             log!("browser: task couldn't be interrupted: {error}");
         }
@@ -551,10 +510,6 @@ pub fn sets(launch: &Launch) -> Vec<(&'static str, OsString)> {
     if let Some(path) = &launch.path {
         sets.push((PATH, path.into()));
     }
-    if launch.cli == Cli::Codex {
-        sets.push((super::bridge::TOKEN, (&launch.server.token).into()));
-        sets.push((super::codex::HOME_VAR, super::codex::home().into()));
-    }
     if let (Cli::Claude, Some(wall)) = (launch.cli, &launch.wall) {
         sets.extend(CLAUDE_WALLED.map(|name| (name, "1".into())));
         sets.extend(
@@ -595,11 +550,6 @@ pub fn kept(cli: Cli) -> Vec<&'static str> {
         Cli::Claude => [
             &[PATH, CLAUDE_TMP, CLAUDE_CONFIG_DIR][..],
             &CLAUDE_WALLED[..],
-            &PROXY[..],
-        ]
-        .concat(),
-        Cli::Codex => [
-            &[PATH, super::bridge::TOKEN, super::codex::HOME_VAR][..],
             &PROXY[..],
         ]
         .concat(),

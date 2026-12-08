@@ -52,8 +52,8 @@ function Terms() {
       <section id="assistant">
         <h2>Your assistant</h2>
         <p>
-          Threads run on Claude or ChatGPT, through the Claude Code or Codex app on your computer,
-          under your own account with Anthropic or OpenAI. That company’s terms cover the account
+          Threads run on Claude, through the Claude Code app on your computer, or on ChatGPT,
+          through Sign in with ChatGPT, under your own account with Anthropic or OpenAI. That company’s terms cover the account
           and what you ask of it; woven isn’t a party to them.
         </p>
         <p>
@@ -109,7 +109,7 @@ function Terms() {
           Ask on <a href={`${SOURCE}/issues`}>GitHub</a>, and report a security problem privately
           through its <a href={`${SOURCE}/security`}>security page</a>. Every change to this page is
           in <a href={`${SOURCE}/commits/main/site/src/routes/terms.tsx`}>the site’s history</a>.
-          Last changed 26 November 2026.
+          Last changed 8 December 2026.
         </p>
       </section>
     </TextPage>

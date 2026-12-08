@@ -1,209 +1,12 @@
-use std::io::{BufRead, BufReader, Write};
-use std::sync::mpsc;
+use std::io::Write;
 
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
-use serde_json::{Value, json};
 
 use super::*;
 
-type Asked = mpsc::Receiver<(String, Value)>;
-
-fn stand_in(
-    version: &str,
-    start: impl Fn(&Value) -> Value + Send + 'static,
-    after: Vec<Value>,
-) -> (Codex, Asked, UnboundedReceiver<Heard>) {
-    let (to_codex_read, to_codex) = std::io::pipe().unwrap();
-    let (from_codex, from_codex_write) = std::io::pipe().unwrap();
-    let (asked_send, asked) = mpsc::channel();
-    let agent = format!("codex_cli_rs/{version} (Made Up OS; x86_64) made-up-terminal");
-    std::thread::spawn(move || {
-        let mut out = from_codex_write;
-        let mut answer = |message: Value| {
-            _ = writeln!(out, "{message}");
-        };
-        for line in BufReader::new(to_codex_read).lines().map_while(Result::ok) {
-            let message: Value = serde_json::from_str(&line).unwrap();
-            let method = message["method"].as_str().unwrap_or_default().to_string();
-            _ = asked_send.send((method.clone(), message["params"].clone()));
-            match method.as_str() {
-                "initialize" => {
-                    answer(json!({ "id": message["id"], "result": { "userAgent": agent } }))
-                }
-                "account/login/start" => {
-                    answer(json!({ "id": message["id"], "result": start(&message["params"]) }));
-                    after.iter().cloned().for_each(&mut answer);
-                }
-                "account/login/cancel" => {
-                    answer(json!({ "id": message["id"], "result": { "status": "canceled" } }))
-                }
-                _ => {}
-            }
-        }
-    });
-    let (heard_send, heard) = unbounded();
-    let codex = Codex::over(from_codex, Box::new(to_codex), None, heard_send);
-    (codex, asked, heard)
-}
-
-const PAGE: &str = "https://auth.example.test/oauth/authorize?state=made-up-state-0001";
-
-fn started(_: &Value) -> Value {
-    json!({ "type": "chatgpt", "loginId": "login-1", "authUrl": PAGE })
-}
-
-fn completed(login: &str, success: bool, error: Option<&str>) -> Value {
-    json!({
-        "method": "account/login/completed",
-        "params": { "loginId": login, "success": success, "error": error },
-    })
-}
-
 fn next(heard: &mut UnboundedReceiver<Heard>) -> Option<Heard> {
     futures::executor::block_on(heard.next())
-}
-
-fn asked_for(asked: &Asked, method: &str) -> Value {
-    loop {
-        let (each, params) = asked.recv().expect("the stand-in was asked for it");
-        if each == method {
-            return params;
-        }
-    }
-}
-
-#[test]
-fn codex_signs_in_on_its_page_asked_to_end_on_openais() {
-    let done = completed("login-1", true, None);
-    let (_codex, asked, mut heard) = stand_in("0.150.1", started, vec![done]);
-    let params = asked_for(&asked, "account/login/start");
-    assert_eq!(params["type"], "chatgpt");
-    assert_eq!(params["useHostedLoginSuccessPage"], true);
-    assert_eq!(params["appBrand"], "codex");
-    assert_eq!(next(&mut heard), Some(Heard::Page(PAGE.into())));
-    assert_eq!(next(&mut heard), Some(Heard::Ended(Ended::Done)));
-}
-
-#[test]
-fn an_older_codex_signs_in_the_same_way() {
-    let done = completed("login-1", true, None);
-    let (_codex, _, mut heard) = stand_in("0.143.9", started, vec![done]);
-    assert_eq!(next(&mut heard), Some(Heard::Page(PAGE.into())));
-    assert_eq!(next(&mut heard), Some(Heard::Ended(Ended::Done)));
-}
-
-#[test]
-fn another_sign_ins_end_is_not_this_ones() {
-    let other = completed(
-        "login-0",
-        false,
-        Some("Sign-in was replaced by a newer one"),
-    );
-    let done = completed("login-1", true, None);
-    let (_codex, _, mut heard) = stand_in("0.150.1", started, vec![other, done]);
-    assert!(matches!(next(&mut heard), Some(Heard::Page(_))));
-    assert_eq!(next(&mut heard), Some(Heard::Ended(Ended::Done)));
-}
-
-#[test]
-fn a_failed_sign_in_says_codexs_words_unless_they_might_hold_what_it_carries() {
-    let failed = completed("login-1", false, Some("Your workspace doesn't allow Codex"));
-    let (_codex, _, mut heard) = stand_in("0.150.1", started, vec![failed]);
-    assert!(matches!(next(&mut heard), Some(Heard::Page(_))));
-    let said = Some("Your workspace doesn't allow Codex".to_string());
-    assert_eq!(next(&mut heard), Some(Heard::Ended(Ended::Failed(said))));
-
-    let carrying = "Token exchange failed for code made-up-0f3c9a2b7d1e4f60a8b5c3d2e1f0a9b8";
-    let failed = completed("login-1", false, Some(carrying));
-    let (_codex, _, mut heard) = stand_in("0.150.1", started, vec![failed]);
-    assert!(matches!(next(&mut heard), Some(Heard::Page(_))));
-    assert_eq!(next(&mut heard), Some(Heard::Ended(Ended::Failed(None))));
-}
-
-#[test]
-fn a_sign_in_page_that_isnt_https_ends_it() {
-    for page in [
-        "http://auth.example.test/oauth/authorize?state=made-up",
-        "javascript:alert(1)",
-        "file:///etc/hosts",
-        "chrome://settings/",
-        "not a page",
-    ] {
-        let start =
-            move |_: &Value| json!({ "type": "chatgpt", "loginId": "login-1", "authUrl": page });
-        let (_codex, _, mut heard) = stand_in("0.150.1", start, vec![]);
-        assert_eq!(
-            next(&mut heard),
-            Some(Heard::Ended(Ended::Failed(None))),
-            "{page}"
-        );
-    }
-}
-
-#[test]
-fn a_refused_start_ends_the_sign_in() {
-    let refuse = |_: &Value| Value::Null;
-    let (_codex, _, mut heard) = stand_in("0.150.1", refuse, vec![]);
-    assert_eq!(next(&mut heard), Some(Heard::Ended(Ended::Failed(None))));
-}
-
-#[test]
-fn cancel_asks_codex_to_cancel_then_closes_it() {
-    let (mut codex, asked, mut heard) = stand_in("0.150.1", started, vec![]);
-    assert!(matches!(next(&mut heard), Some(Heard::Page(_))));
-    codex.cancel();
-    let params = asked_for(&asked, "account/login/cancel");
-    assert_eq!(params, json!({ "loginId": "login-1" }));
-    assert_eq!(next(&mut heard), Some(Heard::Ended(Ended::Cancelled)));
-}
-
-#[test]
-fn a_sign_in_ends_with_its_session() {
-    let (codex, asked, mut heard) = stand_in("0.150.1", started, vec![]);
-    assert!(matches!(next(&mut heard), Some(Heard::Page(_))));
-    drop(codex);
-    asked_for(&asked, "account/login/cancel");
-    assert_eq!(next(&mut heard), Some(Heard::Ended(Ended::Cancelled)));
-}
-
-#[test]
-fn sign_out_asks_codex_to_log_out() {
-    let answers = |error: Option<&str>| {
-        let (to_codex_read, to_codex) = std::io::pipe().unwrap();
-        let (from_codex, mut from_codex_write) = std::io::pipe().unwrap();
-        let error = error.map(String::from);
-        let server = std::thread::spawn(move || {
-            let mut methods = Vec::new();
-            for line in BufReader::new(to_codex_read).lines().map_while(Result::ok) {
-                let message: Value = serde_json::from_str(&line).unwrap();
-                let method = message["method"].as_str().unwrap_or_default().to_string();
-                let answer = match (method.as_str(), &error) {
-                    ("initialize", _) => json!({ "id": message["id"], "result": {} }),
-                    ("account/logout", None) => json!({ "id": message["id"], "result": {} }),
-                    ("account/logout", Some(error)) => {
-                        json!({ "id": message["id"], "error": { "code": -32603, "message": error } })
-                    }
-                    _ => Value::Null,
-                };
-                methods.push(method);
-                if !answer.is_null() {
-                    _ = writeln!(from_codex_write, "{answer}");
-                }
-            }
-            methods
-        });
-        let answer = log_out_over(from_codex, Box::new(to_codex));
-        (answer, server.join().unwrap())
-    };
-    let (answer, methods) = answers(None);
-    assert_eq!(answer, Ok(()));
-    assert_eq!(methods, ["initialize", "initialized", "account/logout"]);
-    let (answer, _) = answers(Some("Couldn't remove the saved sign-in"));
-    assert_eq!(
-        answer,
-        Err(Some("Couldn't remove the saved sign-in".into()))
-    );
 }
 
 #[test]
@@ -244,26 +47,6 @@ fn said_keeps_plain_words_and_drops_what_a_sign_in_carries() {
     let long = "the sign-in didn't finish ".repeat(10);
     let kept = said(&long).unwrap();
     assert!(kept.ends_with('…') && kept.chars().count() <= 161);
-}
-
-#[test]
-fn the_look_reads_codexs_plan_but_never_its_email() {
-    use crate::ready::{Ready, codex_account};
-    let answer = json!({ "id": 2, "result": {
-        "account": { "type": "chatgpt", "email": "someone@example.test", "planType": "plus", "workspaceName": null },
-        "requiresOpenaiAuth": true,
-    }});
-    let read = codex_account(&answer);
-    assert_eq!(read, (Ready::SignedIn, Some("Plus".into())));
-    assert!(!format!("{read:?}").contains("example.test"));
-    let out = json!({ "id": 2, "result": { "account": null, "requiresOpenaiAuth": true } });
-    assert_eq!(codex_account(&out), (Ready::SignedOut, None));
-    let other = json!({ "id": 2, "result": { "account": null, "requiresOpenaiAuth": false } });
-    assert_eq!(codex_account(&other), (Ready::SignedIn, None));
-    let key = json!({ "id": 2, "result": { "account": { "type": "apiKey" }, "requiresOpenaiAuth": true } });
-    assert_eq!(codex_account(&key), (Ready::SignedIn, None));
-    let refused = json!({ "id": 2, "error": { "code": -32601, "message": "unknown method" } });
-    assert_eq!(codex_account(&refused), (Ready::SignedOut, None));
 }
 
 #[test]
@@ -481,7 +264,6 @@ mod claude {
         let row = shown(
             Cli::Claude,
             crate::ready::Ready::SignedOut,
-            None,
             &Row::Failed(Some(not_kept())),
         );
         assert_eq!(row.line, not_kept());
@@ -545,15 +327,6 @@ mod claude {
     }
 
     #[test]
-    fn a_codex_that_never_answers_its_sign_out_is_ended() {
-        let program = stand_in("silent-codex", "exec sleep 60");
-        let (done, ended) = mpsc::channel();
-        std::thread::spawn(move || _ = done.send(sign_out(Cli::Codex, &program, None, None)));
-        let answer = ended.recv_timeout(SIGN_OUT_MOST + std::time::Duration::from_secs(10));
-        assert_eq!(answer, Ok(Err(None)), "the sign-out never ended");
-    }
-
-    #[test]
     fn sign_out_runs_claudes_own_command() {
         let program = stand_in("out", r#"[ "$1 $2" = "auth logout" ] || exit 9"#);
         assert_eq!(sign_out(Cli::Claude, &program, None, None), Ok(()));
@@ -566,56 +339,53 @@ mod claude {
 #[test]
 fn a_row_says_its_state_and_offers_what_comes_next() {
     use crate::ready::Ready;
-    let row = |cli, ready, plan, row: Row| shown(cli, ready, plan, &row);
+    let row = |cli, ready, row: Row| shown(cli, ready, &row);
     let says = |line: &str, offer| Shown {
         line: line.into(),
         offer,
     };
-    let codex = Cli::Codex;
+    let agy = Cli::Agy;
     assert_eq!(
-        row(codex, Ready::Unknown, None, Row::Idle),
+        row(agy, Ready::Unknown, Row::Idle),
         says("Checking…", Offer::Nothing)
     );
     assert_eq!(
-        row(codex, Ready::NotFound, None, Row::Idle),
+        row(agy, Ready::NotFound, Row::Idle),
         says("Not installed", Offer::Get)
     );
     assert_eq!(
-        row(codex, Ready::NeedsUpdate, None, Row::Idle),
+        row(agy, Ready::NeedsUpdate, Row::Idle),
         says("Needs an update", Offer::Update)
     );
-    assert_eq!(Offer::Update.label(codex).as_deref(), Some("How to Update"));
-    let out = row(codex, Ready::SignedOut, Some("Plus"), Row::Idle);
+    assert_eq!(Offer::Update.label(agy).as_deref(), Some("How to Update"));
+    let out = row(agy, Ready::SignedOut, Row::Idle);
     assert_eq!(out, says("Not signed in", Offer::SignIn));
-    let signing = row(codex, Ready::SignedOut, None, Row::SigningIn);
-    assert_eq!(signing, says(super::CHATGPT_WAITING, Offer::Cancel));
-    let signed = row(codex, Ready::SignedIn, Some("Plus"), Row::Idle);
-    assert_eq!(signed, says("Signed in · Plus plan", Offer::SignedIn));
-    let claude = row(Cli::Claude, Ready::SignedIn, None, Row::Idle);
+    let signing = row(agy, Ready::SignedOut, Row::SigningIn);
+    assert_eq!(signing, says(super::CLAUDE_WAITING, Offer::Cancel));
+    let signed = row(agy, Ready::SignedIn, Row::Idle);
+    assert_eq!(signed, says("Signed in", Offer::SignedIn));
+    let claude = row(Cli::Claude, Ready::SignedIn, Row::Idle);
     assert_eq!(claude, says("Signed in", Offer::SignedIn));
-    let said = Row::Failed(Some("Your workspace doesn't allow Codex".into()));
-    let failed = row(codex, Ready::SignedOut, None, said.clone());
+    let said = Row::Failed(Some("Your workspace doesn't allow Antigravity".into()));
+    let failed = row(agy, Ready::SignedOut, said.clone());
     assert_eq!(
         failed,
-        says("Your workspace doesn't allow Codex", Offer::TryAgain)
+        says("Your workspace doesn't allow Antigravity", Offer::TryAgain)
     );
-    let failed = row(codex, Ready::SignedOut, None, Row::Failed(None));
+    let failed = row(agy, Ready::SignedOut, Row::Closed);
     assert_eq!(failed, says("The sign-in didn't finish", Offer::TryAgain));
-    let code = row(Cli::Claude, Ready::SignedOut, None, Row::Failed(None));
+    let code = row(Cli::Claude, Ready::SignedOut, Row::Failed(None));
     assert_eq!(code.line, "Run claude auth login in a terminal");
     assert_eq!(&code.line[code.command().unwrap()], CLAUDE_SIGN_IN);
     assert_eq!(code.offer, Offer::TryAgain);
-    let agy = row(Cli::Agy, Ready::SignedOut, None, Row::Failed(None));
-    assert_eq!(agy.line, "Run agy in a terminal");
-    assert_eq!(&agy.line[agy.command().unwrap()], AGY_SIGN_IN);
-    assert_eq!(agy.offer, Offer::TryAgain);
-    let agy_idle = row(Cli::Agy, Ready::SignedOut, None, Row::Idle);
-    assert_eq!(agy_idle, says("Not signed in", Offer::SignIn));
+    let terminal = row(agy, Ready::SignedOut, Row::Failed(None));
+    assert_eq!(terminal.line, "Run agy in a terminal");
+    assert_eq!(&terminal.line[terminal.command().unwrap()], AGY_SIGN_IN);
+    assert_eq!(terminal.offer, Offer::TryAgain);
     assert_eq!(
         row(
-            codex,
+            Cli::Claude,
             Ready::SignedOut,
-            None,
             Row::Failed(Some("Run agy in a terminal".into()))
         )
         .command(),
@@ -623,12 +393,12 @@ fn a_row_says_its_state_and_offers_what_comes_next() {
         "a line is a command by its words alone"
     );
     assert_eq!(says("Signed in", Offer::SignedIn).command(), None);
-    let not_out = row(codex, Ready::SignedIn, None, Row::Failed(None));
+    let not_out = row(agy, Ready::SignedIn, Row::Failed(None));
     assert_eq!(not_out, says("Couldn't sign out", Offer::SignedIn));
-    let out = row(codex, Ready::SignedIn, None, Row::SigningOut);
+    let out = row(agy, Ready::SignedIn, Row::SigningOut);
     assert_eq!(out, says("Signing out…", Offer::Nothing));
     let claude = Cli::Claude;
-    let missing = row(claude, Ready::NotFound, None, Row::Idle);
+    let missing = row(claude, Ready::NotFound, Row::Idle);
     assert_eq!(
         missing,
         says("Installs Anthropic's Claude Code", Offer::Install)
@@ -637,22 +407,22 @@ fn a_row_says_its_state_and_offers_what_comes_next() {
         Offer::Install.label(claude).as_deref(),
         Some("Install and Sign In")
     );
-    let installing = row(claude, Ready::NotFound, None, Row::Installing);
+    let installing = row(claude, Ready::NotFound, Row::Installing);
     assert_eq!(installing, says("Installing Claude Code", Offer::Cancel));
     let offline = Row::InstallFailed(Some(crate::install::OFFLINE.into()));
     assert_eq!(
-        row(claude, Ready::NotFound, None, offline),
+        row(claude, Ready::NotFound, offline),
         says("You're offline.", Offer::TryInstall)
     );
     let said = Row::InstallFailed(Some("a made-up reason".into()));
     assert_eq!(
-        row(claude, Ready::NotFound, None, said),
+        row(claude, Ready::NotFound, said),
         says(
             "Couldn't install Claude Code: a made-up reason.",
             Offer::TryInstall
         )
     );
-    let failed = row(claude, Ready::NotFound, None, Row::InstallFailed(None));
+    let failed = row(claude, Ready::NotFound, Row::InstallFailed(None));
     assert_eq!(
         failed,
         says("Couldn't install Claude Code.", Offer::TryInstall)

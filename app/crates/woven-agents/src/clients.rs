@@ -27,8 +27,7 @@ impl Client {
     pub fn cli(self) -> Option<super::runner::Cli> {
         match self {
             Client::ClaudeCode => Some(super::runner::Cli::Claude),
-            Client::Codex => Some(super::runner::Cli::Codex),
-            Client::Other | Client::Command => None,
+            Client::Codex | Client::Other | Client::Command => None,
         }
     }
 

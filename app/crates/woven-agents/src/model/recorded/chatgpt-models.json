@@ -1,0 +1,66 @@
+{
+  "models": [
+    {
+      "slug": "gpt-5.1-codex-mini",
+      "display_name": "gpt-5.1-codex-mini",
+      "description": "Optimized for codex. Cheaper, faster, but less capable.",
+      "default_reasoning_level": "medium",
+      "supported_reasoning_levels": [
+        { "effort": "medium", "description": "Dynamically adjusts reasoning based on the task" },
+        { "effort": "high", "description": "Maximizes reasoning depth for complex or ambiguous problems" }
+      ],
+      "shell_type": "shell_command",
+      "visibility": "list",
+      "supported_in_api": true,
+      "priority": 2,
+      "context_window": 272000,
+      "input_modalities": ["text", "image"]
+    },
+    {
+      "slug": "gpt-5.1-codex-max",
+      "display_name": "gpt-5.1-codex-max",
+      "description": "Codex-optimized flagship for deep and fast reasoning.",
+      "default_reasoning_level": "medium",
+      "supported_reasoning_levels": [
+        { "effort": "low", "description": "Fast responses with lighter reasoning" },
+        { "effort": "medium", "description": "Balances speed and reasoning depth for everyday tasks" },
+        { "effort": "high", "description": "Greater reasoning depth for complex problems" },
+        { "effort": "xhigh", "description": "Extra high reasoning depth for complex problems" }
+      ],
+      "shell_type": "shell_command",
+      "visibility": "list",
+      "supported_in_api": true,
+      "priority": 0,
+      "context_window": 272000,
+      "input_modalities": ["text", "image"]
+    },
+    {
+      "slug": "gpt-5.1",
+      "display_name": "gpt-5.1",
+      "description": "Broad world knowledge with strong general reasoning.",
+      "default_reasoning_level": "high",
+      "supported_reasoning_levels": [
+        { "effort": "low", "description": "Balances speed with some reasoning" },
+        { "effort": "medium", "description": "Provides a solid balance of reasoning depth and latency" },
+        { "effort": "high", "description": "Maximizes reasoning depth for complex or ambiguous problems" }
+      ],
+      "shell_type": "shell_command",
+      "visibility": "list",
+      "supported_in_api": true,
+      "priority": 1,
+      "context_window": 272000,
+      "input_modalities": ["text", "image"]
+    },
+    {
+      "slug": "codex-auto-review",
+      "display_name": "codex-auto-review",
+      "description": "Internal reviewer.",
+      "default_reasoning_level": "medium",
+      "supported_reasoning_levels": [{ "effort": "medium", "description": "" }],
+      "visibility": "hide",
+      "supported_in_api": false,
+      "priority": 9,
+      "context_window": 272000
+    }
+  ]
+}

@@ -8,7 +8,7 @@ const PAGE: &str = "https://auth.example.test/oauth/authorize?state=made-up-stat
 fn found(ready: Ready) -> Found {
     Found {
         ready,
-        program: Some("/made/up/bin/codex".into()),
+        program: Some("/made/up/bin/agy".into()),
         ..Default::default()
     }
 }
@@ -18,7 +18,7 @@ fn signed_out(
     cx: &mut TestAppContext,
 ) -> (Entity<Agents>, Rc<Made>, Arc<Configs>) {
     let (browser, configs) = (Made::with_agent_space(), Arc::new(Configs::default()));
-    let looked = (Cli::Codex, found(Ready::SignedOut));
+    let looked = (Cli::Agy, found(Ready::SignedOut));
     configs.looked.lock().unwrap().push(looked);
     let agents = agents(&browser, &configs, saved, cx);
     agents.update(cx, |agents, cx| agents.look_for_task_agents(cx));
@@ -38,30 +38,30 @@ fn page(browser: &Made) -> u64 {
 }
 
 fn row(agents: &Entity<Agents>, cx: &mut TestAppContext) -> Row {
-    agents.read_with(cx, |agents, _| agents.sign_in_row(Cli::Codex))
+    agents.read_with(cx, |agents, _| agents.sign_in_row(Cli::Agy))
 }
 
 fn sign_in(agents: &Entity<Agents>, cx: &mut TestAppContext) {
-    agents.update(cx, |agents, cx| agents.sign_in(Cli::Codex, cx));
+    agents.update(cx, |agents, cx| agents.sign_in(Cli::Agy, cx));
     cx.run_until_parked();
 }
 
 #[gpui::test]
-fn codex_signs_in_in_a_sign_in_window_that_closes_as_it_ends(cx: &mut TestAppContext) {
+fn antigravity_signs_in_in_a_sign_in_window_that_closes_as_it_ends(cx: &mut TestAppContext) {
     let (agents, browser, configs) = signed_out(None, cx);
     sign_in(&agents, cx);
     assert_eq!(row(&agents, cx), Row::SigningIn);
     hear(&configs, 0, Heard::Page(PAGE.into()), cx);
     let tab = page(&browser);
     assert_eq!(*browser.sign_in_pages.borrow(), [(PAGE.to_string(), tab)]);
-    assert_eq!(*browser.sign_in_titles.borrow(), ["Sign in to ChatGPT"]);
+    assert_eq!(*browser.sign_in_titles.borrow(), ["Sign in to Antigravity"]);
     assert!(quiet(tab));
     configs.looked.lock().unwrap()[0].1 = found(Ready::SignedIn);
     hear(&configs, 0, Heard::Ended(Ended::Done), cx);
     assert_eq!(*browser.sign_in_closed.borrow(), [(tab, tab - 600)]);
     assert!(!quiet(tab));
     assert_eq!(row(&agents, cx), Row::Idle);
-    let ready = agents.read_with(cx, |agents, _| agents.found(Cli::Codex));
+    let ready = agents.read_with(cx, |agents, _| agents.found(Cli::Agy));
     assert_eq!(ready, Ready::SignedIn);
 }
 
@@ -144,7 +144,7 @@ fn a_sign_in_under_way_is_the_only_one(cx: &mut TestAppContext) {
     sign_in(&agents, cx);
     sign_in(&agents, cx);
     assert_eq!(configs.sign_ins.lock().unwrap().len(), 1);
-    agents.update(cx, |agents, cx| agents.sign_out(Cli::Codex, cx));
+    agents.update(cx, |agents, cx| agents.sign_out(Cli::Agy, cx));
     cx.run_until_parked();
     assert!(configs.signed_out.lock().unwrap().is_empty());
 }
@@ -154,7 +154,7 @@ fn a_failed_sign_in_says_why_on_its_row_until_the_next(cx: &mut TestAppContext) 
     let (agents, browser, configs) = signed_out(None, cx);
     sign_in(&agents, cx);
     hear(&configs, 0, Heard::Page(PAGE.into()), cx);
-    let said = Some("Your workspace doesn't allow Codex".to_string());
+    let said = Some("Your workspace doesn't allow Antigravity".to_string());
     hear(&configs, 0, Heard::Ended(Ended::Failed(said.clone())), cx);
     assert_eq!(row(&agents, cx), Row::Failed(said));
     let tab = page(&browser);
@@ -168,9 +168,9 @@ fn cancel_ends_the_sign_in_and_closes_its_page(cx: &mut TestAppContext) {
     let (agents, browser, configs) = signed_out(None, cx);
     sign_in(&agents, cx);
     hear(&configs, 0, Heard::Page(PAGE.into()), cx);
-    agents.update(cx, |agents, _| agents.cancel_sign_in(Cli::Codex));
+    agents.update(cx, |agents, _| agents.cancel_sign_in(Cli::Agy));
     cx.run_until_parked();
-    assert_eq!(*configs.sign_ins_cancelled.lock().unwrap(), [Cli::Codex]);
+    assert_eq!(*configs.sign_ins_cancelled.lock().unwrap(), [Cli::Agy]);
     let tab = page(&browser);
     assert_eq!(*browser.sign_in_closed.borrow(), [(tab, tab - 600)]);
     assert_eq!(row(&agents, cx), Row::Idle);
@@ -184,11 +184,11 @@ fn closing_the_sign_in_window_cancels_it_and_the_row_says_so(cx: &mut TestAppCon
     let tab = page(&browser);
     agents.update(cx, |agents, cx| agents.tab_closed(tab, cx));
     cx.run_until_parked();
-    assert_eq!(*configs.sign_ins_cancelled.lock().unwrap(), [Cli::Codex]);
+    assert_eq!(*configs.sign_ins_cancelled.lock().unwrap(), [Cli::Agy]);
     assert!(!quiet(tab));
     assert!(browser.sign_in_closed.borrow().is_empty());
     assert_eq!(row(&agents, cx), Row::Closed);
-    let shown = agents.read_with(cx, |agents, _| agents.assistant_row(Cli::Codex));
+    let shown = agents.read_with(cx, |agents, _| agents.assistant_row(Cli::Agy));
     assert_eq!(shown.line, "The sign-in didn't finish");
     assert_eq!(shown.offer, sign_in::Offer::TryAgain);
     sign_in(&agents, cx);
@@ -197,7 +197,7 @@ fn closing_the_sign_in_window_cancels_it_and_the_row_says_so(cx: &mut TestAppCon
 
 #[test]
 fn claudes_row_says_a_closed_sign_in_didnt_finish() {
-    let shown = sign_in::shown(Cli::Claude, Ready::SignedOut, None, &Row::Closed);
+    let shown = sign_in::shown(Cli::Claude, Ready::SignedOut, &Row::Closed);
     assert_eq!(shown.line, "The sign-in didn't finish");
     assert_eq!(shown.offer, sign_in::Offer::TryAgain);
 }
@@ -240,7 +240,7 @@ fn a_sign_in_with_nowhere_to_open_its_page_ends(cx: &mut TestAppContext) {
     browser.no_sign_in_page.set(true);
     sign_in(&agents, cx);
     hear(&configs, 0, Heard::Page(PAGE.into()), cx);
-    assert_eq!(*configs.sign_ins_cancelled.lock().unwrap(), [Cli::Codex]);
+    assert_eq!(*configs.sign_ins_cancelled.lock().unwrap(), [Cli::Agy]);
     assert_eq!(row(&agents, cx), Row::Idle);
 }
 
@@ -260,18 +260,18 @@ fn sign_out_runs_the_clis_own_and_looks_again(cx: &mut TestAppContext) {
     cx.run_until_parked();
     configs.looked.lock().unwrap()[0].1 = found(Ready::SignedOut);
     agents.update(cx, |agents, cx| {
-        agents.sign_out(Cli::Codex, cx);
-        assert_eq!(agents.sign_in_row(Cli::Codex), Row::SigningOut);
+        agents.sign_out(Cli::Agy, cx);
+        assert_eq!(agents.sign_in_row(Cli::Agy), Row::SigningOut);
     });
     cx.run_until_parked();
-    assert_eq!(*configs.signed_out.lock().unwrap(), [Cli::Codex]);
+    assert_eq!(*configs.signed_out.lock().unwrap(), [Cli::Agy]);
     assert_eq!(row(&agents, cx), Row::Idle);
-    let ready = agents.read_with(cx, |agents, _| agents.found(Cli::Codex));
+    let ready = agents.read_with(cx, |agents, _| agents.found(Cli::Agy));
     assert_eq!(ready, Ready::SignedOut);
 
     let words = Some("Couldn't remove the saved sign-in".to_string());
     *configs.sign_out_answers.lock().unwrap() = Some(Err(words.clone()));
-    agents.update(cx, |agents, cx| agents.sign_out(Cli::Codex, cx));
+    agents.update(cx, |agents, cx| agents.sign_out(Cli::Agy, cx));
     cx.run_until_parked();
     assert_eq!(row(&agents, cx), Row::Failed(words));
 }
@@ -286,9 +286,7 @@ fn nothing_a_sign_in_carries_is_saved(cx: &mut TestAppContext) {
     hear(&configs, 0, Heard::Page(PAGE.into()), cx);
     let said = Some("Workspace made-up-workspace-name refused".to_string());
     hear(&configs, 0, Heard::Ended(Ended::Failed(said)), cx);
-    agents.update(cx, |agents, cx| {
-        agents.set_default_task_agent(Cli::Codex, cx)
-    });
+    agents.update(cx, |agents, cx| agents.set_default_task_agent(Cli::Agy, cx));
     cx.run_until_parked();
     let kept = std::fs::read_to_string(&saved).unwrap();
     for carried in ["auth.example.test", "made-up-state", "made-up-workspace"] {

@@ -527,7 +527,6 @@ pub fn remove(cli: Cli, program: &Path, path: Option<&str>, root: &Path, id: &Id
     };
     let removed = match cli {
         Cli::Claude => claude_remove(program, path, root, &folder),
-        Cli::Codex => codex_remove(program, path, &[self::folder(root, id), folder.clone()]),
         Cli::Agy => true,
     };
     removed && (std::fs::remove_dir_all(&folder).is_ok() || !folder.exists())
@@ -564,102 +563,6 @@ fn claude_remove(program: &Path, path: Option<&str>, root: &Path, folder: &Path)
         }
     };
     matches!(status.code(), Some(0 | 1))
-}
-
-fn codex_remove(program: &Path, path: Option<&str>, folders: &[PathBuf]) -> bool {
-    use std::io::{BufRead, Write};
-    let Ok(home) = super::codex::made_home() else {
-        return false;
-    };
-    let mut command = crate::child::command(program);
-    command
-        .arg("app-server")
-        .env(super::codex::HOME_VAR, &home)
-        .current_dir(&home)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    if let Some(path) = path {
-        command.env("PATH", path);
-    }
-    let Ok(mut child) = crate::child::spawn_low(&mut command) else {
-        return false;
-    };
-    let mut input = child.stdin.take().expect("piped");
-    let output = child.stdout.take().expect("piped");
-    let (send, lines) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        for line in std::io::BufReader::new(output)
-            .lines()
-            .map_while(Result::ok)
-        {
-            if send.send(line).is_err() {
-                break;
-            }
-        }
-    });
-    let deadline = Instant::now() + REMOVING;
-    let cwd: Vec<String> = (folders.iter())
-        .map(|f| f.to_string_lossy().into_owned())
-        .collect();
-    const LIST: u64 = 2;
-    const DELETE: u64 = 100;
-    let removed = (|| {
-        let mut say = |message: Value| writeln!(input, "{message}").and_then(|_| input.flush());
-        say(json!({
-            "id": 1,
-            "method": "initialize",
-            "params": {
-                "clientInfo": { "name": env!("APP_NAME").to_lowercase(), "title": env!("APP_NAME"), "version": env!("CARGO_PKG_VERSION") },
-                "capabilities": { "experimentalApi": true },
-            },
-        }))
-        .ok()?;
-        let mut deleting = 0;
-        loop {
-            let line = lines.recv_timeout(deadline.saturating_duration_since(Instant::now()));
-            let Ok(message) = serde_json::from_str::<Value>(&line.ok()?) else {
-                continue;
-            };
-            let Some(id) = message.get("id").and_then(Value::as_u64) else {
-                continue;
-            };
-            if message.get("error").is_some() {
-                return Some(false);
-            }
-            match id {
-                1 => {
-                    say(json!({ "method": "initialized" })).ok()?;
-                    let params = json!({ "cwd": cwd, "limit": 100 });
-                    say(json!({ "id": LIST, "method": "thread/list", "params": params })).ok()?;
-                }
-                LIST => {
-                    let threads = message.pointer("/result/data").and_then(Value::as_array);
-                    let threads = threads.into_iter().flatten();
-                    for thread in threads.filter_map(|thread| thread.get("id")?.as_str()) {
-                        let params = json!({ "threadId": thread });
-                        let delete = json!({ "id": DELETE + deleting, "method": "thread/delete", "params": params });
-                        say(delete).ok()?;
-                        deleting += 1;
-                    }
-                    if deleting == 0 {
-                        return Some(true);
-                    }
-                }
-                id if id >= DELETE => {
-                    deleting -= 1;
-                    if deleting == 0 {
-                        return Some(true);
-                    }
-                }
-                _ => {}
-            }
-        }
-    })();
-    drop(input);
-    _ = child.kill();
-    _ = child.wait();
-    removed == Some(true)
 }
 
 pub fn remove_each<T: Send>(

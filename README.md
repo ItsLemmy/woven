@@ -18,7 +18,7 @@ Hot-path UI is compiled Rust using [GPUI](https://www.gpui.rs/), drawn directly 
 
 ### The browser AI agents work in: sessions, never secrets
 
-Ask from the command bar with your own Claude Code or Codex CLI and your existing Claude or ChatGPT plan, or with your own API key for any provider, which woven's own loop talks to; or connect any MCP client to woven's built-in local MCP server. woven hosts no AI account of its own, and agents get your logged-in sessions, never your secrets.
+Ask from the command bar with your own Claude Code CLI and your Claude plan, with Sign in with ChatGPT on your ChatGPT plan, or with your own API key for any provider, which woven's own loop talks to; or connect any MCP client to woven's built-in local MCP server. woven hosts no AI account of its own, and agents get your logged-in sessions, never your secrets.
 
 Agents work in isolated tabs of their own while you keep browsing, never stealing your focus or cursor. You choose what each thread can do (*Look only*, *Work on pages*, or *Full access*), block sites you want off limits, step in at logins, 2FA, or CAPTCHAs, and inspect every action in the activity log. Agents never read your passwords, cookies, or autofill data, and stay off until you turn them on.
 
