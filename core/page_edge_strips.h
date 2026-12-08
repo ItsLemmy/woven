@@ -15,6 +15,8 @@ gfx::Rect PageWithoutEdgeStrips(const gfx::Rect& page, int width, int strip, Edg
 
 bool InPageEdgeStrip(double x, double width, double strip, EdgeSides sides);
 
+bool InPageTopEdgeStrip(double y, double strip, bool resizable);
+
 }
 
 #endif
