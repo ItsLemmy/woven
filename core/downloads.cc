@@ -20,6 +20,7 @@
 #include "browser_core/agent_session.h"
 #include "browser_core/agent_space_page.h"
 #include "browser_core/auto_archive.h"
+#include "browser_core/download_file_removed.h"
 #include "browser_core/host.h"
 #include "browser_core/profiles.h"
 #include "browser_core/space.h"
@@ -291,7 +292,8 @@ class Downloads : public download::AllDownloadItemNotifier::Observer {
                            .path = path.c_str(),
                            .received = item->GetReceivedBytes(),
                            .total = item->GetTotalBytes(),
-                           .state = StateOf(*item),
+                           .state = DownloadFileRemoved(*item) ? BC_DOWNLOAD_REMOVED
+                                                               : StateOf(*item),
                            .open_when_done = item->GetOpenWhenComplete(),
                            .held = item->IsDangerous() || item->IsInsecure(),
                            .started = item->GetStartTime().InMillisecondsFSinceUnixEpoch(),
@@ -369,10 +371,14 @@ void ActOnDownload(bc_id id, int action) {
   }
   switch (action) {
     case BC_DOWNLOAD_OPEN:
-      item->OpenDownload();
+      if (!DownloadFileRemoved(*item)) {
+        item->OpenDownload();
+      }
       break;
     case BC_DOWNLOAD_SHOW:
-      item->ShowDownloadInShell();
+      if (!DownloadFileRemoved(*item)) {
+        item->ShowDownloadInShell();
+      }
       break;
     case BC_DOWNLOAD_PAUSE:
       item->Pause();
