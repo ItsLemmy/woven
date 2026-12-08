@@ -21,6 +21,7 @@ fn chosen() -> Settings {
         appearance: 2,
         page_zoom: 1.25,
         widevine: true,
+        cookie_notices_hidden: false,
         agent_tabs_close_after: 3600.,
         ..Settings::default()
     }

@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -244,7 +245,9 @@ const base::ListValue* AdminFilters() {
 bool UserOn(const Listed& list) {
   const std::map<std::string, bool>& chosen = UserSettings().ad_block_lists;
   const auto it = chosen.find(list.key);
-  return it == chosen.end() ? list.on : it->second;
+  return it == chosen.end()
+             ? AdBlockListOnByDefault(list.key, list.on, UserSettings().cookie_notices_hidden)
+             : it->second;
 }
 
 std::optional<std::string> UserFilters() {
@@ -868,7 +871,7 @@ void SetAdBlockList(const std::string& key, bool on) {
   if (list == Lists().end() || AdminLists()) {
     return;
   }
-  if (on == list->on) {
+  if (on == AdBlockListOnByDefault(key, list->on, UserSettings().cookie_notices_hidden)) {
     UserSettings().ad_block_lists.erase(key);
   } else {
     UserSettings().ad_block_lists[key] = on;
@@ -876,6 +879,18 @@ void SetAdBlockList(const std::string& key, bool on) {
   SettingsChanged();
   Apply();
   if (on) {
+    UpdateLists();
+  }
+}
+
+void SetCookieNoticesHidden(bool hidden) {
+  UserSettings().cookie_notices_hidden = hidden;
+  for (std::string_view key : kCookieNoticeAdBlockLists) {
+    UserSettings().ad_block_lists.erase(std::string(key));
+  }
+  SettingsChanged();
+  Apply();
+  if (hidden) {
     UpdateLists();
   }
 }

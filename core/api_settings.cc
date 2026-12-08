@@ -64,6 +64,7 @@ Settings FromC(const bc_settings& in) {
   out.warn_moving_profiles = in.warn_moving_profiles;
   out.unload_idle_tabs = in.unload_idle_tabs;
   out.ad_blocking = in.ad_blocking;
+  out.cookie_notices_hidden = in.cookie_notices_hidden;
   out.ad_block_lists.clear();
   for (std::string_view line :
        base::SplitStringPiece(in.ad_block_lists ? in.ad_block_lists : "", "\n",
@@ -119,6 +120,7 @@ void SettingsChanged() {
       .warn_moving_profiles = now.warn_moving_profiles,
       .unload_idle_tabs = now.unload_idle_tabs,
       .ad_blocking = now.ad_blocking,
+      .cookie_notices_hidden = now.cookie_notices_hidden,
       .ad_block_lists = lists.c_str(),
       .ad_block_filters = now.ad_block_filters ? now.ad_block_filters->c_str() : nullptr,
       .send_crash_reports = now.send_crash_reports,

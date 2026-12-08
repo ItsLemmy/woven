@@ -1472,14 +1472,19 @@ void UseSettings(Settings next) {
     next.values.languages = now.values.languages;
   }
   const Settings was = now;
-  // These two act on their change themselves.
+  // These act on their change themselves.
   const bool sending = next.send_crash_reports;
   const bool system_engine = next.system_engine;
+  const bool cookie_notices_hidden = next.cookie_notices_hidden;
   next.send_crash_reports = was.send_crash_reports;
   next.system_engine = was.system_engine;
+  next.cookie_notices_hidden = was.cookie_notices_hidden;
   now = std::move(next);
   crash_reports::SetSending(sending);
   system_engine::SetOn(system_engine);
+  if (cookie_notices_hidden != was.cookie_notices_hidden) {
+    SetCookieNoticesHidden(cookie_notices_hidden);
+  }
   if (now.archive_after != was.archive_after ||
       now.little_archive_after != was.little_archive_after) {
     ScheduleAutoArchive();

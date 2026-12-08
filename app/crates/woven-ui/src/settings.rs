@@ -408,6 +408,7 @@ prefs! {
     Export => (SpacesProfiles, "Bring in, take out", "Export Spaces as Markdown", "A plain-text copy of every Space and its pinned tabs.", "backup"),
     RestoreBackup => (SpacesProfiles, "Bring in, take out", "Restore earlier Spaces", "Bring back the sidebar from an automatic backup.", "backup undo"),
     Shield => (PrivacyPasswords, "Privacy", "Block ads and trackers", "Strict tracking protection on every site.", "adblock content blocker fingerprint"),
+    HideCookieNotices => (PrivacyPasswords, "Privacy", "Hide cookie notices", "uBlock Origin's own cookie-notice lists. Sites that show ads show their notices too.", "cookie banners consent gdpr annoyances"),
     ShieldExceptions => (PrivacyPasswords, "Privacy", "Sites that show ads", "Sites where blocking is off.", "allow exceptions"),
     MyFilters => (PrivacyPasswords, "Privacy", "My filters", "Your own blocking rules.", "lists rules"),
     WebRtcPublicOnly => (PrivacyPasswords, "Privacy", "Keep your local address out of calls", "WebRTC uses your public interface only, or a relay behind a proxy.", "webrtc relay ip leak"),
@@ -529,6 +530,7 @@ pub struct Preferences {
     pub page_zoom: PageZoom,
     pub ask_before_profile_move: bool,
     pub shield: bool,
+    pub hide_cookie_notices: Option<bool>,
     pub clean_links: bool,
     pub site_notifications: bool,
     pub webrtc_public_interface_only: bool,
@@ -577,6 +579,7 @@ impl Default for Preferences {
             page_zoom: PageZoom::P100,
             ask_before_profile_move: true,
             shield: true,
+            hide_cookie_notices: Some(true),
             clean_links: true,
             site_notifications: true,
             webrtc_public_interface_only: true,
@@ -1015,6 +1018,9 @@ impl SettingsState {
             | Pref::OtherAppStarts
             | Pref::CommandStarts => self.prefs.mcp && self.prefs.starts.of(pref).is_some(),
             Pref::HideWindowButtons => self.window_buttons_optional,
+            Pref::HideCookieNotices => {
+                self.prefs.shield && self.prefs.hide_cookie_notices.is_some()
+            }
             _ => SiteList::of(pref).is_none_or(|list| !self.listed_sites(list).is_empty()),
         }
     }
@@ -1042,6 +1048,7 @@ impl SettingsState {
             Pref::UnloadIdleTabs => p.unload_idle_tabs,
             Pref::AskBeforeProfileMove => p.ask_before_profile_move,
             Pref::Shield => p.shield,
+            Pref::HideCookieNotices => p.hide_cookie_notices?,
             Pref::CleanLinks => p.clean_links,
             Pref::SiteNotifications => p.site_notifications,
             Pref::WebRtcPublicOnly => p.webrtc_public_interface_only,
@@ -1080,6 +1087,7 @@ impl SettingsState {
             Pref::UnloadIdleTabs => &mut p.unload_idle_tabs,
             Pref::AskBeforeProfileMove => &mut p.ask_before_profile_move,
             Pref::Shield => &mut p.shield,
+            Pref::HideCookieNotices => p.hide_cookie_notices.as_mut()?,
             Pref::CleanLinks => &mut p.clean_links,
             Pref::SiteNotifications => &mut p.site_notifications,
             Pref::WebRtcPublicOnly => &mut p.webrtc_public_interface_only,
@@ -3181,6 +3189,38 @@ mod tests {
         for room in SettingsRoom::ALL {
             assert!(!room.name().contains("2.0"));
         }
+    }
+
+    #[test]
+    fn cookie_notices_are_hidden_by_default_under_ad_blocking() {
+        let mut state = state();
+        assert_eq!(state.get(Pref::HideCookieNotices), Control::Switch(true));
+        let privacy = state.prefs_in(SettingsRoom::PrivacyPasswords, "Privacy");
+        let shield = privacy
+            .iter()
+            .position(|pref| *pref == Pref::Shield)
+            .unwrap();
+        assert_eq!(privacy.get(shield + 1), Some(&Pref::HideCookieNotices));
+        assert_eq!(
+            state.toggle(Pref::HideCookieNotices),
+            Some(Change::Pref(Pref::HideCookieNotices))
+        );
+        assert_eq!(state.prefs.hide_cookie_notices, Some(false));
+        state.search("cookie banners");
+        assert_eq!(state.results(), Some(vec![Pref::HideCookieNotices]));
+    }
+
+    #[test]
+    fn cookie_notices_row_leaves_with_ad_blocking_or_an_engine_without_it() {
+        let mut state = state();
+        state.toggle(Pref::Shield);
+        assert!(!state.shown(Pref::HideCookieNotices));
+        state.toggle(Pref::Shield);
+        state.prefs.hide_cookie_notices = None;
+        assert!(!state.shown(Pref::HideCookieNotices));
+        assert_eq!(state.toggle(Pref::HideCookieNotices), None);
+        state.search("cookie notices");
+        assert_eq!(state.results(), Some(vec![]));
     }
 
     #[test]

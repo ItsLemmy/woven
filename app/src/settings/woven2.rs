@@ -96,6 +96,14 @@ impl AppHost for Glue {
         crate::bc_api::reset_zoom(profile, host);
         crate::woven2::rezoom(cx);
     }
+
+    fn cookie_notices_hidden(&self) -> Option<bool> {
+        Some(browser::user_settings::get(|it| it.cookie_notices_hidden))
+    }
+
+    fn set_cookie_notices_hidden(&self, on: bool) {
+        browser::user_settings::change(|it| it.cookie_notices_hidden = on);
+    }
 }
 
 pub fn open(room: Option<SettingsRoom>, cx: &mut App) {

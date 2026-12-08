@@ -694,6 +694,9 @@ typedef struct bc_settings {
   bool warn_moving_profiles;
   bool unload_idle_tabs;
   bool ad_blocking;
+  // Whether the ad blocker hides cookie notices with uBlock Origin's own cookie-notice lists,
+  // EasyList's and its own. Changing it turns both lists on or off.
+  bool cookie_notices_hidden;
   // A line for each list turned on or off against its default, as "key\t1" or "key\t0".
   const char* ad_block_lists;
   const char* ad_block_filters;
@@ -1504,8 +1507,6 @@ BC_EXPORT void bc_battery_saver_off_for_now(void);
 BC_EXPORT bool bc_battery_saver_enabled(void);
 BC_EXPORT void bc_set_battery_saver_enabled(bool enabled);
 BC_EXPORT void bc_battery_for_testing(int percent, bool plugged);
-BC_EXPORT bool bc_cookie_notices_hidden(void);
-BC_EXPORT void bc_set_cookie_notices_hidden(bool on);
 BC_EXPORT size_t bc_ad_block_lists(char* lists, size_t capacity);
 BC_EXPORT bool bc_ad_block_lists_locked(void);
 BC_EXPORT void bc_set_ad_block_list(const char* key, bool on);

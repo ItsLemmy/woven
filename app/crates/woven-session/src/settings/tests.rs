@@ -16,6 +16,7 @@ const OLD_SPACES: &str = r#"{
     "archive_noted": true,
     "ask_where_to_save": true,
     "auto_picture_in_picture": false,
+    "cookie_notices_hidden": false,
     "block_third_party_cookies": true,
     "crash_report_offered": 1765000000000.0,
     "favorites_scope": "space",
@@ -53,6 +54,7 @@ fn changed() -> Settings {
         warn_moving_profiles: false,
         unload_idle_tabs: false,
         ad_blocking: false,
+        cookie_notices_hidden: false,
         ad_block_lists: [("annoyances".into(), true), ("easylist".into(), false)].into(),
         ad_block_filters: Some("||ads.example^".into()),
         send_crash_reports: true,
@@ -84,7 +86,8 @@ fn defaults_are_the_cores() {
     assert_eq!(settings.hover_kinds, 15);
     assert_eq!(settings.page_zoom, 1.);
     assert_eq!(settings.agent_tabs_close_after, 900.);
-    assert!(settings.ad_blocking && settings.system_engine && settings.spell_check);
+    assert!(settings.ad_blocking && settings.cookie_notices_hidden);
+    assert!(settings.system_engine && settings.spell_check);
     assert!(!settings.send_crash_reports && !settings.relay_calls && !settings.widevine);
     assert_eq!(Settings::from_json(&json!({})), settings);
 }

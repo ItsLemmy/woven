@@ -98,6 +98,7 @@ class AgentFileField::DialogRun : public ui::SelectFileDialog::Listener {
 
   void Open(gfx::NativeWindow owner, bool many) {
     scoped_refptr<ui::SelectFileDialog> dialog = dialog_;
+    opened_ = base::TimeTicks::Now();
     dialog->SelectFile(
         many ? ui::SelectFileDialog::SELECT_OPEN_MULTI_FILE : ui::SelectFileDialog::SELECT_OPEN_FILE,
         std::u16string(), base::FilePath(), types_.get(), types_ ? 1 : 0,
@@ -106,7 +107,8 @@ class AgentFileField::DialogRun : public ui::SelectFileDialog::Listener {
 
   void FieldEnded(gfx::NativeWindow owner) {
     ended_ = true;
-    closer_ = platform::EndFileDialog(*dialog_, owner, field_);
+    closer_ = platform::EndFileDialog(*dialog_, owner, field_, base::TimeTicks::Now() - opened_,
+                                      base::BindOnce(&DialogRun::Finish, base::Unretained(this)));
     if (!closer_) {
       delete this;
     }
@@ -137,13 +139,22 @@ class AgentFileField::DialogRun : public ui::SelectFileDialog::Listener {
       base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
           FROM_HERE, base::BindOnce(&AgentFileField::Picked, field_, std::move(files)));
     }
-    base::SingleThreadTaskRunner::GetCurrentDefault()->DeleteSoon(FROM_HERE, this);
+    Finish();
+  }
+
+  void Finish() {
+    if (!finished_) {
+      finished_ = true;
+      base::SingleThreadTaskRunner::GetCurrentDefault()->DeleteSoon(FROM_HERE, this);
+    }
   }
 
   const bc_id field_;
   const std::unique_ptr<ui::SelectFileDialog::FileTypeInfo> types_;
   scoped_refptr<ui::SelectFileDialog> dialog_;
   bool ended_ = false;
+  bool finished_ = false;
+  base::TimeTicks opened_;
   std::unique_ptr<platform::FileDialogCloser> closer_;
 };
 

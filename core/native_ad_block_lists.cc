@@ -1,5 +1,7 @@
 #include "browser_core/native_ad_block_lists.h"
 
+#include <algorithm>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
@@ -189,6 +191,14 @@ class Update {
   std::vector<std::string> updated_;
 };
 
+}
+
+bool CookieNoticeAdBlockList(std::string_view key) {
+  return std::ranges::find(kCookieNoticeAdBlockLists, key) != std::end(kCookieNoticeAdBlockLists);
+}
+
+bool AdBlockListOnByDefault(std::string_view key, bool shipped_on, bool cookie_notices_hidden) {
+  return CookieNoticeAdBlockList(key) ? cookie_notices_hidden : shipped_on;
 }
 
 base::FilePath DownloadedAdBlockList(const std::string& key) {

@@ -130,6 +130,7 @@ impl ForCore {
             warn_moving_profiles: from.warn_moving_profiles,
             unload_idle_tabs: from.unload_idle_tabs,
             ad_blocking: from.ad_blocking,
+            cookie_notices_hidden: from.cookie_notices_hidden,
             ad_block_lists: pointer(0),
             ad_block_filters: pointer(1),
             send_crash_reports: from.send_crash_reports,
@@ -170,6 +171,7 @@ pub fn from_core(given: &bc::bc_settings, into: &mut Settings) {
     into.warn_moving_profiles = given.warn_moving_profiles;
     into.unload_idle_tabs = given.unload_idle_tabs;
     into.ad_blocking = given.ad_blocking;
+    into.cookie_notices_hidden = given.cookie_notices_hidden;
     into.ad_block_lists = (text(given.ad_block_lists).unwrap_or_default().lines())
         .filter_map(|line| match line.rsplit_once('\t')? {
             (key, "1") if !key.is_empty() => Some((key.to_owned(), true)),

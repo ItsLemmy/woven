@@ -22,6 +22,7 @@ pub struct Settings {
     pub warn_moving_profiles: bool,
     pub unload_idle_tabs: bool,
     pub ad_blocking: bool,
+    pub cookie_notices_hidden: bool,
     pub ad_block_lists: BTreeMap<String, bool>,
     pub ad_block_filters: Option<String>,
     pub send_crash_reports: bool,
@@ -57,6 +58,7 @@ impl Default for Settings {
             warn_moving_profiles: true,
             unload_idle_tabs: true,
             ad_blocking: true,
+            cookie_notices_hidden: true,
             ad_block_lists: BTreeMap::new(),
             ad_block_filters: None,
             send_crash_reports: false,
@@ -108,6 +110,7 @@ impl Settings {
         settings.warn_moving_profiles = flag("warn_moving_profiles", d.warn_moving_profiles);
         settings.unload_idle_tabs = flag("unload_idle_tabs", d.unload_idle_tabs);
         settings.ad_blocking = flag("ad_blocking", d.ad_blocking);
+        settings.cookie_notices_hidden = flag("cookie_notices_hidden", d.cookie_notices_hidden);
         if let Some(lists) = object.get("ad_block_lists").and_then(Value::as_object) {
             settings.ad_block_lists = (lists.iter())
                 .filter_map(|(key, on)| Some((key.clone(), on.as_bool()?)))
@@ -155,6 +158,7 @@ impl Settings {
             "warn_moving_profiles": self.warn_moving_profiles,
             "unload_idle_tabs": self.unload_idle_tabs,
             "ad_blocking": self.ad_blocking,
+            "cookie_notices_hidden": self.cookie_notices_hidden,
             "ad_block_lists": self.ad_block_lists,
             "send_crash_reports": self.send_crash_reports,
             "relay_calls": self.relay_calls,
