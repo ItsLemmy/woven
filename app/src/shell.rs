@@ -124,6 +124,8 @@ mod panes;
 mod permission;
 mod portrait;
 #[cfg(test)]
+mod profile_move_tests;
+#[cfg(test)]
 mod pure_page_tests;
 mod secure_connections;
 #[cfg(test)]
@@ -993,6 +995,7 @@ pub struct Shell {
     listed: HashSet<u64>,
     spaces_filled: HashSet<u64>,
     spaces_listed: HashSet<u64>,
+    deleting_profile: Option<u64>,
     spaces_toasted: (Vec<u64>, Option<Instant>),
     downloads_read: bool,
     flight: Option<Flight>,
@@ -1260,6 +1263,7 @@ impl Shell {
             listed: HashSet::new(),
             spaces_filled: HashSet::new(),
             spaces_listed: HashSet::new(),
+            deleting_profile: None,
             spaces_toasted: (Vec::new(), None),
             downloads_read: false,
             flight: None,
@@ -1970,6 +1974,7 @@ impl Shell {
         if filled {
             self.toast_spaces(made, cx);
         }
+        self.finish_profile_deletion(cx);
         self.update_menus(cx);
         self.update_title(cx);
         cx.notify();
