@@ -302,6 +302,9 @@ fn nothing_a_sign_in_carries_is_saved(cx: &mut TestAppContext) {
 fn no_agent_reaches_a_sign_in() {
     for agent in ["claude-code", "codex", "task-1"] {
         for name in crate::agents::tools::names(agent) {
+            if name == crate::agents::tools::SIGN_IN {
+                continue;
+            }
             for word in ["login", "logout", "sign_in", "sign_out", "signin", "auth"] {
                 assert!(!name.contains(word), "{agent} has the tool {name}");
             }

@@ -3464,7 +3464,16 @@ fn what_an_agent_may_not_do_is_refused_and_logged(cx: &mut TestAppContext) {
     assert!(browser.navigated.borrow().is_empty());
     assert_eq!(log(&agents, "claude-code", cx)[0].0, "navigate");
 
-    for tool in ["sign_in", "recovery_words", "sync"] {
+    let answer = call(&agents, "claude-code", "sign_in", json!({ "tab": 20 }), cx);
+    assert_eq!(
+        answer.recv().unwrap(),
+        ToolResult::error(crate::agents::saved_logins::OFF)
+    );
+    assert_eq!(
+        log(&agents, "claude-code", cx)[0].2,
+        crate::agents::saved_logins::LOGGED_OFF
+    );
+    for tool in ["recovery_words", "sync"] {
         let answer = call(&agents, "claude-code", tool, json!({}), cx);
         assert_eq!(
             answer.recv().unwrap(),
