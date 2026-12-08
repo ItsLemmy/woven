@@ -1,0 +1,78 @@
+name: Engine runner
+description: >-
+  Makes a GitHub-hosted (or Depot) Ubuntu runner able to build Chromium: frees its disk, installs the
+  tools engine/linux/prepare.sh and engine/windows/cross/prepare.sh want, installs sccache when the
+  bucket's secrets are set, and sets ILO_ENGINE_ROOT (a work directory) and BUILD_DEADLINE (when
+  tools/engine-budget.sh stops a build, so the job's later steps and its artifacts still get their time).
+inputs:
+  windows-toolchain-url:
+    description: >-
+      The Windows toolchain zip's private URL (the secret ILO_WIN_TOOLCHAIN_URL); set for a Windows
+      cross build, which also mounts it case-insensitively and sets ILO_WIN_TOOLCHAIN
+    default: ''
+  depot:
+    description: Whether this is a Depot runner, which has no 6-hour limit
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Free disk
+      shell: bash
+      run: |
+        # The hosted image carries ~30 GB of toolchains a Chromium build never uses.
+        sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+          /usr/local/share/boost /usr/share/swift /usr/local/.ghcup 2>/dev/null || true
+        sudo docker image prune --all --force >/dev/null 2>&1 || true
+        # /mnt is a second disk on the hosted image: the work directory goes where there's most room.
+        if mountpoint -q /mnt; then
+          root=/mnt/ilo-engine
+        else
+          root=$HOME/ilo-engine
+        fi
+        sudo mkdir -p "$root" && sudo chown "$(id -u):$(id -g)" "$root"
+        echo "ILO_ENGINE_ROOT=$root" >> "$GITHUB_ENV"
+        budget=300
+        [ "$DEPOT" != true ] || budget=1380
+        echo "BUILD_DEADLINE=$(( $(date +%s) + budget * 60 ))" >> "$GITHUB_ENV"
+        df -h / "$root" | tee -a "$GITHUB_STEP_SUMMARY"
+      env:
+        DEPOT: ${{ inputs.depot }}
+
+    - uses: ./.github/actions/apt-install
+      with:
+        packages: ninja-build gperf clang-format rsync nodejs npm python3-setuptools p7zip-full xz-utils zstd
+
+    - name: Tools
+      shell: bash
+      run: |
+        [ -d /usr/lib/node_modules/esbuild ] || sudo npm install -g --prefix /usr esbuild typescript >/dev/null
+        if [ "$ILO_WIN" = true ]; then
+          command -v tsc >/dev/null || sudo npm install -g --prefix /usr typescript >/dev/null
+        fi
+      env:
+        ILO_WIN: ${{ inputs.windows-toolchain-url != '' }}
+
+    - if: env.SCCACHE_BUCKET != ''
+      uses: mozilla-actions/sccache-action@v0.0.9
+
+    - if: inputs.windows-toolchain-url != ''
+      name: Windows toolchain
+      shell: bash
+      env:
+        URL: ${{ inputs.windows-toolchain-url }}
+      run: |
+        # Visual Studio and the Windows SDK can't be redistributed (engine/README.md): the zip is
+        # fetched from a private URL the owner holds, never stored in a public place or an artifact.
+        toolchain=$ILO_ENGINE_ROOT/windows-toolchain
+        mkdir -p "$toolchain" "$ILO_ENGINE_ROOT/windows-toolchain-files" "$toolchain/vs_files"
+        name=$(basename "${URL%%\?*}")
+        case "$URL" in
+          # A private R2 object: signed with the bucket token (the workflow's AWS_* env), no presigned URL to expire.
+          *.r2.cloudflarestorage.com/*) if [ -n "${AWS_ACCESS_KEY_ID:-}" ] && [ -n "${AWS_SECRET_ACCESS_KEY:-}" ]; then
+            curl -sSfL --retry 3 --aws-sigv4 "aws:amz:auto:s3" --user "$AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY" -o "$toolchain/$name" "$URL"
+          else curl -sSfL --retry 3 -o "$toolchain/$name" "$URL"; fi ;;
+          *) curl -sSfL --retry 3 -o "$toolchain/$name" "$URL" ;;
+        esac
+        sudo apt-get install -yq ciopfs fuse3 >/dev/null
+        ciopfs "$ILO_ENGINE_ROOT/windows-toolchain-files" "$toolchain/vs_files"
+        echo "ILO_WIN_TOOLCHAIN=$toolchain" >> "$GITHUB_ENV"
