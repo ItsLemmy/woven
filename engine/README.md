@@ -12,8 +12,8 @@ Chromium built as Chrome's framework from ungoogled-chromium + `engine/series`.
 
 ## Platform & toolchain traps
 
-- **macOS SDK**: requires the universal Xcode SDK version pinned in Chromium's `build/config/mac/mac_sdk.gni` (26.5 for Chromium 156/157), even when a newer Xcode is installed (macOS 27 SDK stubs break pinned LLVM's linker). `chromium-xcode-build-define.patch` prevents Xcode bumps from forcing full rebuilds.
-- **Linux**: `engine.yml`'s `linux` job runs on self-hosted runner (`$ILO_ENGINE_ROOT/linux`, ~100 GB). `linux/test.sh` pins test fonts from `chromium-fonts` (update pin on major bump).
+- **macOS SDK**: requires the universal Xcode SDK version pinned in Chromium's `build/config/mac/mac_sdk.gni` (26.5 for Chromium 156 to 158), even when a newer Xcode is installed (macOS 27 SDK stubs break pinned LLVM's linker). `chromium-xcode-build-define.patch` prevents Xcode bumps from forcing full rebuilds.
+- **Linux**: `engine.yml`'s `linux` job runs on self-hosted runner (`$ILO_ENGINE_ROOT/linux`, ~100 GB). `linux/test.sh` pins test fonts from `chromium-fonts` (update pin on major bump). From Chromium 158, portablelinux builds with rustup's stable Rust (installed once in `<work>/rustup`, linked into the tree) and Crubit built from source; the Windows cross-build installs it too, for portablelinux's toolchain step, but builds with Chromium's Rust.
 - **Windows cross-build (on Linux)**: `engine.yml`'s `windows-cross` job (`$ILO_ENGINE_ROOT/windows`, ~150 GB). Requires non-redistributable VS + Windows SDK zip in `$ILO_ENGINE_ROOT/windows-toolchain` unpacked into a case-insensitive `ciopfs` mount (`vs_files`; never upload or redistribute). Build zip via `depot_tools\win_toolchain\package_from_installed.py <VS> -w <SDK> --noarm` matching Chromium's `build/vs_toolchain.py`. Sets `enable_playready=true` for DRM.
 
 ## Patch & privacy rules

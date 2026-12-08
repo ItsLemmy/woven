@@ -4,6 +4,8 @@ set -euo pipefail
 
 src=$("$(dirname "$0")/linux/prepare.sh" "$1")
 cd "$src"
+export RUSTC_BOOTSTRAP=1
+export RUSTFLAGS="${RUSTFLAGS:-} -Clink-args=-Wl,-z,origin -Clink-args=-Wl,-rpath,\$ORIGIN/../lib"
 out/Default/gn gen out/Default --root-target=//browser_core
 objects=$(ninja -C out/Default -t targets all | sed -n 's#^\(obj/browser_core/[^:]*\.o\):.*#\1#p')
 [ -n "$objects" ] || { echo "check-linux: the build has no objects for //browser_core" >&2; exit 1; }

@@ -415,7 +415,7 @@ diff --color -ruN a/content/browser/renderer_host/clipboard_host_impl.cc b/conte
 +  }
  
    BrowserContext* GetBrowserContext() override {
-     return render_frame_host_->GetBrowserContext();
+     return GetContentClient()->browser()->GetUserBrowserContext(
 diff --color -ruN a/content/browser/renderer_host/render_frame_host_impl.cc b/content/browser/renderer_host/render_frame_host_impl.cc
 --- a/content/browser/renderer_host/render_frame_host_impl.cc
 +++ b/content/browser/renderer_host/render_frame_host_impl.cc

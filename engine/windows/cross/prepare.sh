@@ -54,6 +54,7 @@ check_ungoogled "$ucw/ungoogled-chromium" "ungoogled-chromium-windows $ucw_tag"
 
 . "$ucl/scripts/shared.sh"
 setup_paths
+portablelinux_rustup "$work"
 
 windows_skipped=(
   windows-disable-rcpy windows-fix-rc windows-fix-rc-terminating-error
@@ -63,8 +64,8 @@ windows_skipped=(
   windows-fix-unsupported-llvm-flags windows-fix-typescript-lib-dom
 )
 host_patches=(
-  chromium-138-drop-nodejs-version-check chromium-153-revert-hermetic-python
-  chromium-154-use-system-tsc chromium-155-use-system-esbuild chromium-156-revert-use-typescript-go
+  chromium-138-drop-nodejs-version-check chromium-153-hermetic-python
+  chromium-155-use-system-esbuild chromium-157-typescript chromium-158-isolatedDeclarations
 )
 patches=$work/patches
 rm -rf "$patches"

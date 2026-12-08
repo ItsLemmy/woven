@@ -41,11 +41,13 @@ check_ungoogled "$ucl/ungoogled-chromium" "ungoogled-chromium-portablelinux $tag
 
 . "$ucl/scripts/shared.sh"
 setup_paths
+portablelinux_rustup "$work"
 
 if [ "$(cat "$src/.portablelinux-tag" 2>/dev/null)" != "$stamp" ]; then
   _src_dir=$work/next
   _out_dir=$_src_dir/out/Default
   fetch_sources false false
+  ln -sfn "$work/rustup" "$_src_dir/rustup"
   apply_patches
   apply_domsub
   write_gn_args
@@ -67,6 +69,8 @@ fi
 
 _src_dir=$src
 _out_dir=$src/out/Default
+ln -sfn "$work/rustup" "$src/rustup"
+ln -sfn ../../../../../crubit "$src/third_party/rust-toolchain/crubit/lib/third_party/crubit"
 remove_agent_instructions "$src"
 apply_series "$src"
 linux_icons "$src"

@@ -9,9 +9,9 @@ chromium-agent-extension-nodes.patch, for the extension's world.
 
 --- a/third_party/blink/renderer/core/dom/events/event_target.cc
 +++ b/third_party/blink/renderer/core/dom/events/event_target.cc
-@@ -36,6 +36,13 @@
- 
+@@ -37,6 +37,13 @@
  #include "base/format_macros.h"
+ #include "base/memory/raw_ptr_exclusion.h"
  #include "base/time/time.h"
 +// browser_core: for an agent's input.
 +#include "third_party/blink/public/common/input/web_input_event.h"
@@ -23,7 +23,7 @@ chromium-agent-extension-nodes.patch, for the extension's world.
  #include "third_party/blink/renderer/bindings/core/v8/js_based_event_listener.h"
  #include "third_party/blink/renderer/bindings/core/v8/js_event_listener.h"
  #include "third_party/blink/renderer/bindings/core/v8/to_v8_traits.h"
-@@ -1015,6 +1022,51 @@
+@@ -1017,6 +1024,51 @@
    return GetDispatchEventResult(event);
  }
  
@@ -75,7 +75,7 @@ chromium-agent-extension-nodes.patch, for the extension's world.
  // Fire event listeners, creates a copy of EventListenerVector on being called.
  bool EventTarget::FireEventListeners(Event& event,
                                       EventTargetData* d,
-@@ -1078,6 +1130,15 @@
+@@ -1080,6 +1132,15 @@
      }
  
      EventListener* listener = registered_listener->Callback();
