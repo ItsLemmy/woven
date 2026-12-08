@@ -78,5 +78,18 @@ TEST(PageEdgeStripsTest, FullScreenKeepsTheStrips) {
   EXPECT_TRUE(InPageEdgeStrip(kScreen - 1, kScreen, kStrip, EdgeSides::kBoth));
 }
 
+TEST(PageEdgeStripsTest, TopStripResizesWhenTheWindowIsResizable) {
+  EXPECT_TRUE(InPageTopEdgeStrip(0, 3, true));
+  EXPECT_TRUE(InPageTopEdgeStrip(2.9, 3, true));
+  EXPECT_FALSE(InPageTopEdgeStrip(3, 3, true));
+  EXPECT_FALSE(InPageTopEdgeStrip(40, 3, true));
+  EXPECT_FALSE(InPageTopEdgeStrip(-1, 3, true));
 }
+
+TEST(PageEdgeStripsTest, TopStripStaysOutOfTheWayWhenMaximizedOrFullScreen) {
+  EXPECT_FALSE(InPageTopEdgeStrip(0, 3, false));
+  EXPECT_FALSE(InPageTopEdgeStrip(2, 3, false));
+  EXPECT_FALSE(InPageTopEdgeStrip(0, 0, true));
+}
+
 }

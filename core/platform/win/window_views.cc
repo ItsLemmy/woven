@@ -479,7 +479,10 @@ class EdgeStrips : public ui::HWNDMessageFilter {
     GetClientRect(root, &client);
     const double strip =
         kPageEdgeStrip * GetDpiForWindow(root) / static_cast<double>(USER_DEFAULT_SCREEN_DPI);
-    if (InPageEdgeStrip(at.x, client.right, strip, EdgeSides::kBoth)) {
+    const bool resizable =
+        (GetWindowLongPtrW(root, GWL_STYLE) & WS_CAPTION) && !IsZoomed(root);
+    if (InPageEdgeStrip(at.x, client.right, strip, EdgeSides::kBoth) ||
+        InPageTopEdgeStrip(at.y, strip, resizable)) {
       *result = HTTRANSPARENT;
       return true;
     }
