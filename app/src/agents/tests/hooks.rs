@@ -149,6 +149,7 @@ fn an_agent_stopped_to_ask_the_user_runs_its_ask_hook_once(cx: &mut TestAppConte
     let [(_, payload)] = started().try_into().expect("the same stop asked once");
     assert_eq!(payload.event, HookEvent::AgentAsked);
     assert!(!payload.agent.is_empty());
+    assert_eq!(payload.title, "", "an unnamed session's title is its site");
     only_what_a_hook_gets(&payload);
 }
 
@@ -163,11 +164,19 @@ fn handing_a_tab_to_the_user_runs_its_hook(cx: &mut TestAppContext) {
         ],
         cx,
     );
+    let named = json!({ "text": "Pay the electricity bill" });
+    assert!(
+        !call(&agents, "claude-code", "title", named, cx)
+            .recv()
+            .unwrap()
+            .error
+    );
     let reason = json!({ "tab": 20, "reason": "Sign in to example.com" });
     let handed = call(&agents, "claude-code", "hand_off", reason, cx);
     let [(command, payload)] = started().try_into().expect("one hook ran");
     assert_eq!(command, "say handed");
     assert_eq!(payload.event, HookEvent::TabHanded);
+    assert_eq!(payload.title.to_lowercase(), "pay the electricity bill");
     only_what_a_hook_gets(&payload);
     assert!(
         !payload.json().contains("Sign in"),

@@ -150,6 +150,9 @@ impl Agents {
             return;
         }
         let (agent, title) = match task {
+            Some(task) if task.session.is_some() && task.named.is_none() => {
+                (task.name.to_string(), String::new())
+            }
             Some(task) => (task.name.to_string(), task.shown_title().to_string()),
             None => (self.agent_name(agent).to_string(), String::new()),
         };

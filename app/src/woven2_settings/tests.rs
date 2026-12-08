@@ -263,6 +263,8 @@ fn every_pref_routes_somewhere_real() {
             Pref::AddBlocked,
             Pref::Grants,
             Pref::AddLinkRule,
+            Pref::Hooks,
+            Pref::AddHook,
             Pref::ZoomedSites,
             Pref::AppOpens,
             Pref::EngineSites,
