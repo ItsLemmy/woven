@@ -952,3 +952,36 @@ fn a_hook_shows_whether_and_when_it_last_ran_and_routes_to_agents() {
         Effect::Agents(AgentEdit::RemoveHook(5))
     );
 }
+
+#[test]
+fn restore_pinned_urls_reaches_the_core_and_reads_back() {
+    let mut state = build_settings_snapshot(&Live {
+        restore_pinned_urls: Some(false),
+        ..live()
+    });
+    assert!(state.shown(Pref::RestorePinnedUrls));
+    let change = state.toggle(Pref::RestorePinnedUrls).unwrap();
+    assert_eq!(
+        changed(&state, change),
+        Effect::Core(CoreSwitch::RestorePinnedUrls, true)
+    );
+    let on = build_settings_snapshot(&Live {
+        restore_pinned_urls: Some(true),
+        ..live()
+    });
+    assert_eq!(on.prefs.restore_pinned_urls, Some(true));
+}
+
+#[test]
+fn an_engine_without_restore_pinned_urls_offers_no_switch() {
+    let mut state = build_settings_snapshot(&Live {
+        restore_pinned_urls: None,
+        ..live()
+    });
+    assert!(!state.shown(Pref::RestorePinnedUrls));
+    assert_eq!(state.toggle(Pref::RestorePinnedUrls), None);
+    assert_eq!(
+        pref_effect(Pref::RestorePinnedUrls, &state),
+        Effect::Kept(Pref::RestorePinnedUrls)
+    );
+}

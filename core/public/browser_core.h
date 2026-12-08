@@ -989,6 +989,10 @@ typedef struct bc_api {
                               const char* input,
                               void (*done)(void* context, const char* answer),
                               void* context);
+  // Whether a launch brings each pinned tab back to its pinned URL, not the page it was left on.
+  // Off by default; set_restore_pinned_urls changes it for the next launch.
+  bool (*restore_pinned_urls)(void);
+  void (*set_restore_pinned_urls)(bool restore);
 } bc_api;
 
 BC_EXPORT const bc_api* bc_get_api(uint32_t* size);

@@ -115,6 +115,14 @@ impl AppHost for Glue {
     fn remove_ad_filter(&self, line: &str) {
         browser::ad_block::picked::remove(line);
     }
+
+    fn restore_pinned_urls(&self) -> Option<bool> {
+        crate::bc_api::restore_pinned_urls_on()
+    }
+
+    fn set_restore_pinned_urls(&self, on: bool) {
+        crate::bc_api::set_restore_pinned_urls_on(on);
+    }
 }
 
 pub fn open(room: Option<SettingsRoom>, cx: &mut App) {

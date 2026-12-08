@@ -1,6 +1,7 @@
 #ifndef BROWSER_CORE_PINNED_URL_H_
 #define BROWSER_CORE_PINNED_URL_H_
 
+#include <string>
 #include <vector>
 
 #include "components/sessions/core/serialized_navigation_entry.h"
@@ -18,6 +19,16 @@ bool AtPinnedUrl(const GURL& pinned, const GURL& url, const GURL& requested);
 bool ResetToPinnedUrl(std::vector<sessions::SerializedNavigationEntry>& history,
                       int& current,
                       const GURL& pinned);
+
+bool RepointHistory(std::vector<sessions::SerializedNavigationEntry>& history,
+                    int& current,
+                    const GURL& url,
+                    const std::u16string& title);
+
+bool HomeAtLaunch(bool wanted,
+                  std::vector<sessions::SerializedNavigationEntry>& history,
+                  int& current,
+                  const GURL& pinned);
 
 }
 

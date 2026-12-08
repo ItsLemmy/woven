@@ -74,6 +74,10 @@ pub type AgentUsePageTool = unsafe extern "C" fn(
     *mut c_void,
 ) -> bool;
 
+pub type RestorePinnedUrls = unsafe extern "C" fn() -> bool;
+
+pub type SetRestorePinnedUrls = unsafe extern "C" fn(bool);
+
 entries! {
     kept: Kept;
     keep: Keep;
@@ -90,6 +94,8 @@ entries! {
     set_cookie_notices_hidden: SetCookieNoticesHidden;
     agent_page_tools: AgentPageTools;
     agent_use_page_tool: AgentUsePageTool;
+    restore_pinned_urls: RestorePinnedUrls;
+    set_restore_pinned_urls: SetRestorePinnedUrls;
 }
 
 const KEPT_MOST: usize = 16 * 1024;
@@ -226,4 +232,15 @@ unsafe extern "C" fn page_tool_done(context: *mut c_void, answer: *const c_char)
             .into_owned()
     });
     _ = sender.send(answer);
+}
+
+pub fn restore_pinned_urls_on() -> Option<bool> {
+    let read = restore_pinned_urls()?;
+    Some(unsafe { read() })
+}
+
+pub fn set_restore_pinned_urls_on(on: bool) {
+    if let Some(set) = set_restore_pinned_urls() {
+        unsafe { set(on) };
+    }
 }

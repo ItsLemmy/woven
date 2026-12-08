@@ -1,5 +1,6 @@
 #include "browser_core/pinned_url.h"
 
+#include <string>
 #include <utility>
 
 #include "base/time/time.h"
@@ -42,6 +43,51 @@ bool ResetToPinnedUrl(std::vector<sessions::SerializedNavigationEntry>& history,
   history.push_back(std::move(page));
   current = 0;
   return true;
+}
+
+bool RepointHistory(std::vector<sessions::SerializedNavigationEntry>& history,
+                    int& current,
+                    const GURL& url,
+                    const std::u16string& title) {
+  if (history.empty() || current < 0 || current >= static_cast<int>(history.size()) ||
+      !url.is_valid()) {
+    return false;
+  }
+  if (history[current].virtual_url() != url) {
+    history.resize(current + 1);
+    sessions::SerializedNavigationEntry& page = history.emplace_back();
+    page.set_index(static_cast<int>(history.size()) - 1);
+    page.set_virtual_url(url);
+    page.set_original_request_url(url);
+    page.set_transition_type(ui::PAGE_TRANSITION_LINK);
+    page.set_timestamp(base::Time::Now());
+    current = page.index();
+  }
+  history[current].set_title(title);
+  return true;
+}
+
+bool HomeAtLaunch(bool wanted,
+                  std::vector<sessions::SerializedNavigationEntry>& history,
+                  int& current,
+                  const GURL& pinned) {
+  if (!wanted || !pinned.is_valid() || history.empty() || current < 0 ||
+      current >= static_cast<int>(history.size())) {
+    return false;
+  }
+  const sessions::SerializedNavigationEntry& now = history[current];
+  if (AtPinnedUrl(pinned, now.virtual_url(), now.original_request_url())) {
+    return false;
+  }
+  std::u16string title;
+  for (int i = current; i >= 0; --i) {
+    const sessions::SerializedNavigationEntry& entry = history[i];
+    if (AtPinnedUrl(pinned, entry.virtual_url(), entry.original_request_url())) {
+      title = entry.title();
+      break;
+    }
+  }
+  return RepointHistory(history, current, pinned, title);
 }
 
 }
