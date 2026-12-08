@@ -731,6 +731,7 @@ dependencies = [
  "x11rb",
  "xkbcommon",
  "zbus",
+ "zeroize",
 ]
 
 [[package]]
