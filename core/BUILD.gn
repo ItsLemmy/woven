@@ -548,19 +548,6 @@ source_set("link_card_rule") {
   ]
 }
 
-source_set("share_snapshot") {
-  sources = [
-    "share_snapshot.cc",
-    "share_snapshot.h",
-  ]
-  deps = [
-    "//base",
-    "//crypto",
-    "//third_party/zlib",
-    "//url",
-  ]
-}
-
 source_set("page_dialog_take") {
   sources = [ "page_dialog_take.h" ]
 }
@@ -1241,8 +1228,6 @@ source_set("browser_core") {
     "secure_connections.h",
     "session.cc",
     "session.h",
-    "share.cc",
-    "share.h",
     "side_panel.cc",
     "side_panel.h",
     "sign_in_dialog.cc",
@@ -1383,7 +1368,6 @@ source_set("browser_core") {
     ":launch_space_rule",
     ":session_keep_rule",
     ":tile_rule",
-    ":share_snapshot",
     ":shortcut_key",
     ":typed_http",
     ":typing_keys",
@@ -1765,7 +1749,6 @@ test("browser_core_unittests") {
     "mini_player_default_unittest.cc",
     "mini_player_place_unittest.cc",
     "page_edge_strips_unittest.cc",
-    "share_snapshot_unittest.cc",
 
     "omnibox_last_visit_unittest.cc",
     "other_tabs_unittest.cc",
@@ -1904,7 +1887,6 @@ test("browser_core_unittests") {
     ":edit_keys",
     ":sync_trouble",
     ":link_card_rule",
-    ":share_snapshot",
     ":shortcut_key",
     ":typed_http",
     ":typing_keys",
