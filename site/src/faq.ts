@@ -14,7 +14,7 @@ export const FAQ: { question: string; answer: string }[] = [
   {
     question: "Which assistants work with woven?",
     answer:
-      "Claude and ChatGPT. Sign in with the account you already have: woven runs Claude Code or Codex on your computer, under your plan. woven has no AI service of its own.",
+      "Claude and ChatGPT. Sign in with the account you already have: woven runs Claude Code on your computer, or you continue with ChatGPT, under your plan. woven has no AI service of its own.",
   },
   {
     question: "Can a thread see my passwords?",

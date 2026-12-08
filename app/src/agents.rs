@@ -1,8 +1,8 @@
 mod access;
+pub mod accounts;
 pub use woven_agents::bridge;
 pub use woven_agents::cli;
 pub use woven_agents::clients;
-pub use woven_agents::codex;
 pub use woven_agents::command;
 pub use woven_agents::fence;
 mod file_calls;
@@ -887,6 +887,7 @@ impl Agents {
     }
 
     pub fn load(&mut self, saved: &str, cx: &mut Context<Self>) {
+        self.load_accounts(cx);
         #[cfg(unix)]
         if self.tasks.dir.is_some() {
             let uploads = self.tasks_dir().join("Uploads");
@@ -2755,6 +2756,7 @@ impl Agents {
         self.unkept.closed(tab);
         self.loading_late.remove(&tab);
         self.sign_in_tab_closed(tab, cx);
+        self.account_sign_in_tab_closed(tab);
         self.dialogs.remove(&tab);
         self.signed_in.remove(&tab);
         self.cleared.remove(&tab);

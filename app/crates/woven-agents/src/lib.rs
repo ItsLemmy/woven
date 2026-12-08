@@ -10,7 +10,6 @@ pub mod broom;
 pub mod child;
 pub mod cli;
 pub mod clients;
-pub mod codex;
 pub mod command;
 pub mod fence;
 pub mod files;
@@ -20,6 +19,7 @@ pub mod keep;
 pub mod kept;
 pub mod model;
 pub mod notes;
+pub mod oauth;
 pub mod page;
 pub mod permission;
 pub mod picture;
@@ -51,7 +51,6 @@ pub mod sources {
 pub mod answers {
     pub const CLAUDE_INITIALIZE: &str =
         include_str!("runner/answers/claude-2.1.322-initialize.json");
-    pub const CODEX_MODEL_LIST: &str = include_str!("runner/answers/codex-0.167.1-model-list.json");
 }
 
 pub mod tokens {

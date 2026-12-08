@@ -395,12 +395,8 @@ fn title_tool() -> Value {
 
 pub const FILE_TOOLS: [&str; 1] = ["read_file"];
 
-pub fn handed(agent: &str, cli: super::runner::Cli) -> Vec<String> {
-    let mut names = names(agent);
-    if cli == super::runner::Cli::Codex {
-        names.retain(|name| !FILE_TOOLS.contains(&name.as_str()));
-    }
-    names
+pub fn handed(agent: &str) -> Vec<String> {
+    names(agent)
 }
 
 fn read_file_tool() -> Value {

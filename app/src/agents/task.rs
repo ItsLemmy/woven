@@ -959,6 +959,7 @@ pub struct Tasks {
         gpui::Task<()>,
     )>,
     pub accounts: Vec<super::turns::run::Account>,
+    pub account_sign_ins: super::accounts::SignIns,
     pub(super) calls: Option<(
         futures::channel::mpsc::UnboundedSender<super::Event>,
         gpui::Task<()>,
@@ -997,10 +998,6 @@ impl Agents {
         effort: Option<&'static str>,
     ) {
         let last = self.composer_last(space);
-        let effort = match cli.efforts().is_empty() {
-            true => last.effort,
-            false => effort,
-        };
         let started = model.map(|model| (cli, model));
         self.keep_composer(
             space,
@@ -1363,7 +1360,12 @@ impl Agents {
                 false => Vec::new(),
             },
             adds_files: self.adds_files(task),
-            images_in: task.cli().is_some_and(|cli| cli.caps().images_in),
+            images_in: match task.road.as_ref() {
+                Some(Road::Loop { account, model }) => {
+                    (self.loop_model(account, model)).is_some_and(|listed| listed.caps.images_in)
+                }
+                _ => task.cli().is_some_and(|cli| cli.caps().images_in),
+            },
             model: self.task_model_chip(task),
             effort: (self.task_efforts(task))
                 .filter(|(levels, _)| !levels.is_empty() && task.session.is_none())
@@ -1389,7 +1391,11 @@ impl Agents {
                 };
                 Some((super::provider::mark(cli.id()), word.clone(), word, true))
             }
-            Road::Loop { .. } => Some((None, task.model.clone(), task.model.clone(), true)),
+            Road::Loop { account, .. } => {
+                let mark = (self.loop_account(account))
+                    .and_then(|account| super::provider::mark(account.wire.maker()));
+                Some((mark, task.model.clone(), task.model.clone(), true))
+            }
         }
     }
 
@@ -1403,7 +1409,8 @@ impl Agents {
             Road::Loop { account, model } => {
                 let listed = self.loop_model(account, model)?;
                 let levels = listed.caps.efforts.iter().filter_map(|each| level(each));
-                Some((levels.collect(), None))
+                let default = listed.caps.effort.as_deref().and_then(level);
+                Some((levels.collect(), default))
             }
         }
     }
@@ -1827,22 +1834,18 @@ impl Agents {
         let Some(road) = self.task(agent).and_then(|task| task.road.clone()) else {
             return;
         };
-        let (to, name, run_on) = match Cli::from_id(on) {
+        let (to, name) = match Cli::from_id(on) {
             Some(cli) => {
                 if !self.ask_agents().iter().any(|agent| agent.cli == cli) {
                     return;
                 }
                 let listing = self.task_listing(cli);
                 match id.is_empty() {
-                    true => (
-                        Road::Program(cli),
-                        String::new(),
-                        listing.default_id.clone(),
-                    ),
+                    true => (Road::Program(cli), String::new()),
                     false => match (listing.listed.iter().chain(&listing.more))
                         .find(|(each, _)| each == id)
                     {
-                        Some((id, name)) => (Road::Program(cli), name.clone(), Some(id.clone())),
+                        Some((_, name)) => (Road::Program(cli), name.clone()),
                         None => return,
                     },
                 }
@@ -1858,7 +1861,7 @@ impl Agents {
                     return;
                 };
                 let name = listed.name.clone();
-                (to, name, None)
+                (to, name)
             }
         };
         let said: SharedString = match name.is_empty() {
@@ -1886,17 +1889,10 @@ impl Agents {
         let Some(task) = self.task_mut(agent) else {
             return;
         };
-        let keeps_run = to == road && road.cli().is_some_and(Cli::switches_model);
         task.model_id = Some(id.to_string());
         task.model = name.into();
-        if keeps_run {
-            if let (Some(process), Some(run_on)) = (task.process.as_mut(), run_on) {
-                process.set_model(&run_on);
-            }
-        } else {
-            task.switched.get_or_insert(road.clone());
-            task.road = Some(to.clone());
-        }
+        task.switched.get_or_insert(road.clone());
+        task.road = Some(to.clone());
         let takes = |level: &str| match &to {
             Road::Program(cli) => cli.efforts().contains(&level),
             Road::Loop { account, model } => (self.loop_model(account, model))
@@ -2422,7 +2418,7 @@ impl Agents {
             model: self.launch_model(thread, cli),
             effort: task.effort.clone(),
             instructions: tools::STRAND_INSTRUCTIONS.into(),
-            tools: tools::handed(strand, cli),
+            tools: tools::handed(strand),
             wall,
             reads: task.reads(),
             pictures: Vec::new(),
@@ -2490,7 +2486,7 @@ impl Agents {
             model,
             effort,
             instructions: tools::task_instructions(task.tier, self.your_tabs()),
-            tools: (tools::handed(agent, cli).into_iter())
+            tools: (tools::handed(agent).into_iter())
                 .filter(|tool| self.your_tabs() || !tools::YOUR_TABS.contains(&tool.as_str()))
                 .collect(),
             wall,

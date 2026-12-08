@@ -4,7 +4,6 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use super::*;
-use crate::agents::codex;
 use crate::agents::model::tests::{events, stand};
 use crate::agents::ready::{Found, Ready};
 use crate::agents::runner::{self, Launch, Out, SERVER, Server, Turn, claude_read};
@@ -160,68 +159,6 @@ fn claudes_reply_is_its_answer_not_finishs_summary(cx: &mut TestAppContext) {
     let outs = read(vec![
         json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": "Done." }] } }),
         json!({ "type": "result", "subtype": "success", "is_error": false, "result": "Done." }),
-    ]);
-    hear(&agents, &agent, outs, cx);
-    shows_the_answer(&agents, &agent, IN_TWO, cx);
-}
-
-#[gpui::test]
-fn codexs_reply_is_its_answer_not_finishs_summary(cx: &mut TestAppContext) {
-    let agents = ready(Cli::Codex, cx);
-    let agent = start(&agents, Cli::Codex, cx);
-    let (state, stdin) = (codex::State::default(), std::sync::Mutex::new(None));
-    let launch = Launch {
-        cli: Cli::Codex,
-        ..claude_launch()
-    };
-    let read = |lines: Vec<Value>| -> Vec<Out> {
-        (lines.iter())
-            .flat_map(|line| codex::read(line, &state, &stdin, &launch))
-            .collect()
-    };
-    let message = |id: &str, text: &str| {
-        json!({ "method": "item/completed", "params": { "threadId": "t1", "turnId": "u1",
-            "item": { "type": "agentMessage", "id": id, "text": text } } })
-    };
-    let tool = |status: &str, tool: &str, arguments: Value| {
-        json!({ "method": format!("item/{status}"), "params": { "threadId": "t1", "turnId": "u1",
-            "item": { "type": "mcpToolCall", "id": format!("call-{tool}"), "server": SERVER,
-                "tool": tool, "arguments": arguments, "status": "inProgress" } } })
-    };
-    let outs = read(vec![
-        json!({ "method": "turn/started", "params": { "threadId": "t1", "turn": { "id": "u1" } } }),
-        message("m1", "Opening the recipe."),
-        tool("started", "list_tabs", json!({})),
-    ]);
-    hear(&agents, &agent, outs, cx);
-    assert!(
-        !call(&agents, &agent, "list_tabs", json!({}), cx)
-            .recv()
-            .unwrap()
-            .error
-    );
-    let (first, second) = ANSWER.split_at(ANSWER.find("\n- 2").unwrap());
-    let outs = read(vec![
-        tool("completed", "list_tabs", json!({})),
-        message("m2", first),
-        json!({ "method": "item/completed", "params": { "threadId": "t1", "turnId": "u1",
-            "item": { "type": "reasoning", "id": "r1", "summary": ["The rest of the list."],
-                "content": [] } } }),
-        message("m3", second),
-        tool("started", "finish", finish()),
-    ]);
-    hear(&agents, &agent, outs, cx);
-    assert!(
-        !call(&agents, &agent, "finish", finish(), cx)
-            .recv()
-            .unwrap()
-            .error
-    );
-    let outs = read(vec![
-        tool("completed", "finish", finish()),
-        message("m4", "Done."),
-        json!({ "method": "turn/completed", "params": { "threadId": "t1",
-            "turn": { "id": "u1", "status": "completed" } } }),
     ]);
     hear(&agents, &agent, outs, cx);
     shows_the_answer(&agents, &agent, IN_TWO, cx);

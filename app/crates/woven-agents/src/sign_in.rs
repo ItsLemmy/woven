@@ -1,12 +1,11 @@
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use futures::channel::mpsc::UnboundedSender;
-use serde_json::{Value, json};
 
 use super::runner::Cli;
 use super::wall::Runs;
@@ -47,7 +46,6 @@ pub fn start(
         (Cli::Claude, Runs::Boxed) => Ok(Box::new(Claude::boxed(program, path, heard)?)),
         (Cli::Claude, Runs::Unboxed) => Ok(Box::new(Claude::start(program, path, heard)?)),
         (Cli::Claude, _) => Err(std::io::ErrorKind::Unsupported.into()),
-        (Cli::Codex, _) => Ok(Box::new(Codex::start(program, path, heard)?)),
         (Cli::Agy, _) => Err(std::io::ErrorKind::Unsupported.into()),
     }
 }
@@ -82,7 +80,6 @@ pub fn sign_out(
                 false => Err(last_said(&output.stderr[..])),
             }
         }
-        Cli::Codex => codex_sign_out(program, path),
         Cli::Agy => Err(Some(AGY_SIGN_OUT.into())),
     }
 }
@@ -534,279 +531,6 @@ fn windows_end(pid: u32) {
     children.into_iter().for_each(terminate);
 }
 
-const INITIALIZE: u64 = 1;
-const LOGIN: u64 = 2;
-const CANCEL: u64 = 3;
-const LOGOUT: u64 = 4;
-
-type Input = Arc<Mutex<Option<Box<dyn Write + Send>>>>;
-
-struct Codex {
-    input: Input,
-    login: Arc<Mutex<Option<String>>>,
-    cancelled: Arc<AtomicBool>,
-    pid: Option<u32>,
-    ended: Arc<Mutex<bool>>,
-}
-
-fn say(input: &Mutex<Option<Box<dyn Write + Send>>>, message: &Value) -> bool {
-    let mut input = input.lock().unwrap();
-    let Some(input) = input.as_mut() else {
-        return false;
-    };
-    writeln!(input, "{message}")
-        .and_then(|_| input.flush())
-        .is_ok()
-}
-
-fn initialize() -> Value {
-    json!({
-        "id": INITIALIZE,
-        "method": "initialize",
-        "params": {
-            "clientInfo": { "name": env!("APP_NAME").to_lowercase(), "title": env!("APP_NAME"), "version": env!("CARGO_PKG_VERSION") },
-            "capabilities": { "experimentalApi": true },
-        },
-    })
-}
-
-fn app_server(program: &Path, path: Option<&str>) -> std::io::Result<Child> {
-    let home = super::codex::made_home()?;
-    let mut server = cli_command(program, path);
-    server
-        .arg("app-server")
-        .env(super::codex::HOME_VAR, home)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    spawn(&mut server)
-}
-
-#[derive(Debug, PartialEq)]
-enum Line {
-    Initialized,
-    Started {
-        login: String,
-        page: String,
-    },
-    Refused(Option<String>),
-    Completed {
-        login: Option<String>,
-        ok: bool,
-        said: Option<String>,
-    },
-    Other,
-}
-
-fn https(page: &str) -> bool {
-    url::Url::parse(page).is_ok_and(|url| url.scheme() == "https" && url.host().is_some())
-}
-
-fn read_line(line: &str) -> Line {
-    let Ok(message) = serde_json::from_str::<Value>(line) else {
-        return Line::Other;
-    };
-    let text = |value: Option<&Value>| value.and_then(Value::as_str).map(String::from);
-    let id = message.get("id").and_then(Value::as_u64);
-    match (id, message.get("method").and_then(Value::as_str)) {
-        (Some(INITIALIZE), None) => Line::Initialized,
-        (Some(LOGIN), None) => match (
-            text(message.pointer("/result/loginId")),
-            text(message.pointer("/result/authUrl")),
-        ) {
-            (Some(login), Some(page)) if https(&page) => Line::Started { login, page },
-            _ => Line::Refused(text(message.pointer("/error/message")).and_then(|m| said(&m))),
-        },
-        (None, Some("account/login/completed")) => Line::Completed {
-            login: text(message.pointer("/params/loginId")),
-            ok: message.pointer("/params/success").and_then(Value::as_bool) == Some(true),
-            said: text(message.pointer("/params/error")).and_then(|error| said(&error)),
-        },
-        _ => Line::Other,
-    }
-}
-
-impl Codex {
-    fn start(
-        program: &Path,
-        path: Option<&str>,
-        heard: UnboundedSender<Heard>,
-    ) -> std::io::Result<Codex> {
-        let mut child = app_server(program, path)?;
-        let output = child.stdout.take().expect("piped");
-        let input: Box<dyn Write + Send> = Box::new(child.stdin.take().expect("piped"));
-        Ok(Codex::over(output, input, Some(child), heard))
-    }
-
-    fn over(
-        output: impl Read + Send + 'static,
-        input: Box<dyn Write + Send>,
-        child: Option<Child>,
-        heard: UnboundedSender<Heard>,
-    ) -> Codex {
-        let pid = child.as_ref().map(Child::id);
-        let input: Input = Arc::new(Mutex::new(Some(input)));
-        let login = Arc::new(Mutex::new(None::<String>));
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let ended = Arc::new(Mutex::new(false));
-        say(&input, &initialize());
-        std::thread::spawn({
-            let (input, login, cancelled, ended) = (
-                input.clone(),
-                login.clone(),
-                cancelled.clone(),
-                ended.clone(),
-            );
-            move || {
-                let mut end = None;
-                for line in BufReader::new(output).lines().map_while(Result::ok) {
-                    match read_line(&line) {
-                        Line::Initialized => {
-                            say(&input, &json!({ "method": "initialized" }));
-                            say(&input, &login_start());
-                        }
-                        Line::Started { login: id, page } => {
-                            *login.lock().unwrap() = Some(id);
-                            _ = heard.unbounded_send(Heard::Page(page));
-                        }
-                        Line::Refused(said) => {
-                            end = Some(Ended::Failed(said));
-                            break;
-                        }
-                        Line::Completed {
-                            login: id,
-                            ok,
-                            said,
-                        } => {
-                            if id.is_some() && id != *login.lock().unwrap() {
-                                continue;
-                            }
-                            end = Some(match ok {
-                                true => Ended::Done,
-                                false => Ended::Failed(said),
-                            });
-                            break;
-                        }
-                        Line::Other => {}
-                    }
-                }
-                input.lock().unwrap().take();
-                if let Some(mut child) = child {
-                    _ = child.wait();
-                }
-                *ended.lock().unwrap() = true;
-                let end = match end {
-                    _ if cancelled.load(Ordering::SeqCst) => Ended::Cancelled,
-                    Some(end) => end,
-                    None => Ended::Failed(None),
-                };
-                _ = heard.unbounded_send(Heard::Ended(end));
-            }
-        });
-        Codex {
-            input,
-            login,
-            cancelled,
-            pid,
-            ended,
-        }
-    }
-}
-
-impl Session for Codex {
-    fn opens_here(&self) -> bool {
-        true
-    }
-
-    fn cancel(&mut self) {
-        self.cancelled.store(true, Ordering::SeqCst);
-        if let Some(login) = self.login.lock().unwrap().clone() {
-            say(
-                &self.input,
-                &json!({ "id": CANCEL, "method": "account/login/cancel", "params": { "loginId": login } }),
-            );
-        }
-        self.input.lock().unwrap().take();
-    }
-}
-
-impl Drop for Codex {
-    fn drop(&mut self) {
-        self.cancel();
-        let ended = self.ended.lock().unwrap();
-        if let Some(pid) = self.pid
-            && !*ended
-        {
-            end_process(pid);
-        }
-    }
-}
-
-fn login_start() -> Value {
-    json!({
-        "id": LOGIN,
-        "method": "account/login/start",
-        "params": { "type": "chatgpt", "useHostedLoginSuccessPage": true, "appBrand": "codex" },
-    })
-}
-
-const SIGN_OUT_MOST: std::time::Duration = if cfg!(test) {
-    std::time::Duration::from_secs(2)
-} else {
-    std::time::Duration::from_secs(30)
-};
-
-fn codex_sign_out(program: &Path, path: Option<&str>) -> Result<(), Option<String>> {
-    let mut child = app_server(program, path).map_err(|_| None)?;
-    let output = child.stdout.take().expect("piped");
-    let input: Box<dyn Write + Send> = Box::new(child.stdin.take().expect("piped"));
-    let (answered, answer) = std::sync::mpsc::channel();
-    let asked = std::thread::Builder::new()
-        .name("codex-sign-out".into())
-        .spawn(move || _ = answered.send(log_out_over(output, input)));
-    let answer = match asked
-        .ok()
-        .and_then(|_| answer.recv_timeout(SIGN_OUT_MOST).ok())
-    {
-        Some(answer) => answer,
-        None => {
-            _ = child.kill();
-            Err(None)
-        }
-    };
-    _ = child.wait();
-    answer
-}
-
-fn log_out_over(output: impl Read, input: Box<dyn Write + Send>) -> Result<(), Option<String>> {
-    let input = Mutex::new(Some(input));
-    say(&input, &initialize());
-    let mut answer = Err(None);
-    for line in BufReader::new(output).lines().map_while(Result::ok) {
-        let Ok(message) = serde_json::from_str::<Value>(&line) else {
-            continue;
-        };
-        match message.get("id").and_then(Value::as_u64) {
-            Some(INITIALIZE) => {
-                say(&input, &json!({ "method": "initialized" }));
-                say(&input, &json!({ "id": LOGOUT, "method": "account/logout" }));
-            }
-            Some(LOGOUT) => {
-                answer = match message.get("error") {
-                    None => Ok(()),
-                    Some(error) => {
-                        Err((error.get("message").and_then(Value::as_str)).and_then(said))
-                    }
-                };
-                break;
-            }
-            _ => {}
-        }
-    }
-    input.lock().unwrap().take();
-    answer
-}
-
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Row {
     #[default]
@@ -897,11 +621,10 @@ impl Cli {
 pub const CLAUDE_SIGN_IN: &str = "claude auth login";
 pub const AGY_SIGN_IN: &str = "agy";
 
-pub fn sign_in_command(cli: Cli) -> Option<&'static str> {
+pub fn sign_in_command(cli: Cli) -> &'static str {
     match cli {
-        Cli::Claude => Some(CLAUDE_SIGN_IN),
-        Cli::Codex => None,
-        Cli::Agy => Some(AGY_SIGN_IN),
+        Cli::Claude => CLAUDE_SIGN_IN,
+        Cli::Agy => AGY_SIGN_IN,
     }
 }
 
@@ -912,7 +635,7 @@ fn run_in_a_terminal(command: &str) -> String {
 impl Shown {
     pub fn command(&self) -> Option<std::ops::Range<usize>> {
         let command = (Cli::ALL.into_iter())
-            .filter_map(sign_in_command)
+            .map(sign_in_command)
             .find(|command| self.line.starts_with(&run_in_a_terminal(command)))?;
         Some(4..4 + command.len())
     }
@@ -926,7 +649,6 @@ impl Cli {
     pub fn maker(self) -> &'static str {
         match self {
             Cli::Claude => "Anthropic's",
-            Cli::Codex => "OpenAI's",
             Cli::Agy => "Google's",
         }
     }
@@ -942,13 +664,12 @@ impl Cli {
     pub fn install_page(self) -> &'static str {
         match self {
             Cli::Claude => "https://code.claude.com/docs/en/setup",
-            Cli::Codex => "https://developers.openai.com/codex/cli",
             Cli::Agy => "https://antigravity.google",
         }
     }
 }
 
-pub fn shown(cli: Cli, ready: super::ready::Ready, plan: Option<&str>, row: &Row) -> Shown {
+pub fn shown(cli: Cli, ready: super::ready::Ready, row: &Row) -> Shown {
     use super::ready::Ready;
     let shown = |line: &str, offer| Shown {
         line: line.to_string(),
@@ -967,20 +688,15 @@ pub fn shown(cli: Cli, ready: super::ready::Ready, plan: Option<&str>, row: &Row
         (Row::InstallFailed(None), _) => {
             shown(&format!("Couldn't install {name}."), Offer::TryInstall)
         }
-        (Row::SigningIn, _) => match cli {
-            Cli::Claude | Cli::Agy => shown(CLAUDE_WAITING, Offer::Cancel),
-            Cli::Codex => shown(CHATGPT_WAITING, Offer::Cancel),
-        },
+        (Row::SigningIn, _) => shown(CLAUDE_WAITING, Offer::Cancel),
         (Row::SigningOut, _) => shown("Signing out…", Offer::Nothing),
         (Row::Failed(said), Ready::SignedIn) => Shown {
             line: said.clone().unwrap_or_else(|| "Couldn't sign out".into()),
             offer: Offer::SignedIn,
         },
         (Row::Failed(Some(said)), _) => shown(said, Offer::TryAgain),
-        (Row::Failed(None), _) if let Some(command) = sign_in_command(cli) => {
-            shown(&run_in_a_terminal(command), Offer::TryAgain)
-        }
-        (Row::Failed(None) | Row::Closed, _) => shown("The sign-in didn't finish", Offer::TryAgain),
+        (Row::Failed(None), _) => shown(&run_in_a_terminal(sign_in_command(cli)), Offer::TryAgain),
+        (Row::Closed, _) => shown("The sign-in didn't finish", Offer::TryAgain),
         (Row::Idle, Ready::Unknown) => shown("Checking…", Offer::Nothing),
         (Row::Idle, Ready::NotFound) if cli.installs() => {
             shown(&format!("Installs {} {name}", cli.maker()), Offer::Install)
@@ -988,10 +704,7 @@ pub fn shown(cli: Cli, ready: super::ready::Ready, plan: Option<&str>, row: &Row
         (Row::Idle, Ready::NotFound) => shown("Not installed", Offer::Get),
         (Row::Idle, Ready::NeedsUpdate) => shown("Needs an update", Offer::Update),
         (Row::Idle, Ready::SignedOut) => shown("Not signed in", Offer::SignIn),
-        (Row::Idle, Ready::SignedIn) => match plan {
-            Some(plan) => shown(&format!("Signed in · {plan} plan"), Offer::SignedIn),
-            None => shown("Signed in", Offer::SignedIn),
-        },
+        (Row::Idle, Ready::SignedIn) => shown("Signed in", Offer::SignedIn),
     }
 }
 

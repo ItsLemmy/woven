@@ -46,10 +46,6 @@ impl Picture {
             "source": { "type": "base64", "media_type": self.kind.mime(), "data": self.data() },
         })
     }
-
-    pub fn codex_item(&self) -> Value {
-        json!({ "type": "image", "url": format!("data:{};base64,{}", self.kind.mime(), self.data()) })
-    }
 }
 
 pub fn claude_content(text: &str, pictures: &[Picture]) -> Value {
@@ -62,15 +58,6 @@ pub fn claude_content(text: &str, pictures: &[Picture]) -> Value {
         .collect();
     blocks.extend(pictures.iter().map(Picture::claude_block));
     Value::Array(blocks)
-}
-
-pub fn codex_input(text: &str, pictures: &[Picture]) -> Value {
-    let mut items: Vec<Value> = (!text.is_empty() || pictures.is_empty())
-        .then(|| json!({ "type": "text", "text": text }))
-        .into_iter()
-        .collect();
-    items.extend(pictures.iter().map(Picture::codex_item));
-    Value::Array(items)
 }
 
 #[cfg(test)]

@@ -2,7 +2,6 @@ use super::*;
 
 pub const SIGN_IN: &str = "Sign In";
 pub const SIGN_INS_STAY: &str = "Sign-ins stay on this computer.";
-const CHATGPT_SIGNED_IN: &str = "Your ChatGPT plan";
 
 fn on_plan(cli: crate::agents::runner::Cli) -> String {
     format!("On your {} plan", assistant_name(cli))
@@ -113,9 +112,6 @@ pub fn assistant_row(
     };
     let line: SharedString = match shown.offer {
         Offer::Get | Offer::SignIn => on_plan(cli).into(),
-        Offer::SignedIn if matches!(cli, crate::agents::runner::Cli::Codex) => {
-            CHATGPT_SIGNED_IN.into()
-        }
         _ => shown.line.clone().into(),
     };
     let text = match shown.command() {

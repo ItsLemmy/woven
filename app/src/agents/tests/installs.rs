@@ -68,8 +68,8 @@ fn a_missing_claude_code_offers_install_and_sign_in(cx: &mut TestAppContext) {
     let (agents, _, configs) = missing(None, cx);
     let first = says("Installs Anthropic's Claude Code", Offer::Install);
     assert_eq!(shown(&agents, cx), first);
-    let codex = agents.read_with(cx, |agents, _| agents.assistant_row(Cli::Codex));
-    assert_eq!(codex.offer, Offer::Get);
+    let agy = agents.read_with(cx, |agents, _| agents.assistant_row(Cli::Agy));
+    assert_eq!(agy.offer, Offer::Get);
     assert!(configs.installs.lock().unwrap().is_empty());
     assert!(!installed_here(&agents, cx));
 }
@@ -266,5 +266,5 @@ fn the_way_out_is_the_makers_own_page() {
     assert!(line.contains(Cli::Claude.assistant()), "{line}");
     let page = Cli::Claude.uninstall_page().unwrap();
     assert!(page.starts_with("https://code.claude.com/"), "{page}");
-    assert_eq!(Cli::Codex.uninstall_page(), None);
+    assert_eq!(Cli::Agy.uninstall_page(), None);
 }

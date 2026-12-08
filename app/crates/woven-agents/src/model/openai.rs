@@ -122,7 +122,7 @@ impl Wire for OpenAi {
     }
 }
 
-fn input(items: &[Item]) -> Vec<Value> {
+pub(super) fn input(items: &[Item]) -> Vec<Value> {
     items
         .iter()
         .filter_map(|item| match item {
@@ -175,7 +175,7 @@ fn content(part: &Part) -> Value {
 }
 
 #[derive(Default)]
-struct Events {
+pub(super) struct Events {
     calls: bool,
 }
 

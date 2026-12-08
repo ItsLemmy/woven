@@ -9,17 +9,38 @@ use serde_json::Value;
 use super::sse::Sse;
 use super::{Caps, Delta, Failure, Listed, Model, Request, Wire};
 
+pub trait Fresh: Send + Sync {
+    fn token(&self, stale: bool) -> Option<String>;
+}
+
 #[derive(Clone)]
-pub struct Key(String);
+pub enum Key {
+    Fixed(String),
+    Fresh(Arc<dyn Fresh>),
+}
 
 impl Key {
     pub fn new(key: String) -> Self {
-        Self(key)
+        Self::Fixed(key)
     }
 
     pub fn last4(&self) -> String {
-        let chars: Vec<char> = self.0.chars().collect();
+        let Self::Fixed(key) = self else {
+            return String::new();
+        };
+        let chars: Vec<char> = key.chars().collect();
         chars[chars.len().saturating_sub(4)..].iter().collect()
+    }
+
+    fn token(&self, stale: bool) -> Option<String> {
+        match self {
+            Self::Fixed(key) => Some(key.clone()),
+            Self::Fresh(fresh) => fresh.token(stale),
+        }
+    }
+
+    fn renews(&self) -> bool {
+        matches!(self, Self::Fresh(_))
     }
 }
 
@@ -56,17 +77,35 @@ fn agent(patience: Duration) -> ureq::Agent {
         .into()
 }
 
-fn auth(wire: &dyn Wire, endpoint: &Endpoint) -> Vec<(&'static str, String)> {
-    endpoint
-        .key
-        .as_ref()
-        .map(|key| wire.auth(&key.0))
-        .unwrap_or_default()
+fn auth(
+    wire: &dyn Wire,
+    endpoint: &Endpoint,
+    stale: bool,
+) -> Result<(Vec<(&'static str, String)>, String), Failure> {
+    match &endpoint.key {
+        None => Ok((Vec::new(), String::new())),
+        Some(key) => {
+            let token = key.token(stale).ok_or(Failure::Refused)?;
+            Ok((wire.auth(&token), token))
+        }
+    }
+}
+
+fn renews(endpoint: &Endpoint) -> bool {
+    endpoint.key.as_ref().is_some_and(Key::renews)
 }
 
 pub fn list(wire: &dyn Wire, endpoint: &Endpoint) -> Result<Vec<Listed>, Failure> {
+    match listed(wire, endpoint, false) {
+        Err(Failure::Refused) if renews(endpoint) => listed(wire, endpoint, true),
+        listed => listed,
+    }
+}
+
+fn listed(wire: &dyn Wire, endpoint: &Endpoint, stale: bool) -> Result<Vec<Listed>, Failure> {
+    let (headers, token) = auth(wire, endpoint, stale)?;
     let mut request = agent(endpoint.patience).get(format!("{}{}", endpoint.base, wire.listing()));
-    for (name, value) in auth(wire, endpoint) {
+    for (name, value) in headers {
         request = request.header(name, value);
     }
     let response = request.call().map_err(|_| Failure::Unreachable)?;
@@ -77,7 +116,7 @@ pub fn list(wire: &dyn Wire, endpoint: &Endpoint) -> Result<Vec<Listed>, Failure
         .read_to_string()
         .map_err(|_| Failure::Unreachable)?;
     if !(200..300).contains(&status) {
-        return Err(failure(status, after, &body, endpoint));
+        return Err(failure(status, after, &body, &token));
     }
     let listing: Value =
         serde_json::from_str(&body).map_err(|_| Failure::Other("not a listing".into()))?;
@@ -129,13 +168,18 @@ pub fn stream(
     let (path, body) = wire.call(model, request);
     let body = body.to_string();
     let mut pauses = PAUSES.iter();
+    let mut stale = false;
     loop {
-        let failure = match attempt(wire, endpoint, &path, &body, cancel, out) {
+        let failure = match attempt(wire, endpoint, (&path, &body, stale), cancel, out) {
             Ok(()) => return,
             Err(failure) => failure,
         };
         if cancel.cancelled() {
             return;
+        }
+        if failure == Failure::Refused && !stale && renews(endpoint) {
+            stale = true;
+            continue;
         }
         let quiet = matches!(failure, Failure::Busy | Failure::Unreachable);
         match pauses.next() {
@@ -152,16 +196,16 @@ pub fn stream(
 fn attempt(
     wire: &dyn Wire,
     endpoint: &Endpoint,
-    path: &str,
-    body: &str,
+    (path, body, stale): (&str, &str, bool),
     cancel: &Cancel,
     out: &mut dyn FnMut(Delta),
 ) -> Result<(), Failure> {
+    let (headers, token) = auth(wire, endpoint, stale)?;
     let mut request = (cancel.agent)
         .post(format!("{}{path}", endpoint.base))
         .header("content-type", "application/json")
         .header("accept", "text/event-stream");
-    for (name, value) in auth(wire, endpoint) {
+    for (name, value) in headers {
         request = request.header(name, value);
     }
     let response = request.send(body).map_err(|_| Failure::Unreachable)?;
@@ -169,7 +213,7 @@ fn attempt(
     if !(200..300).contains(&status) {
         let after = retry_after(&response);
         let body = response.into_body().read_to_string().unwrap_or_default();
-        return Err(failure(status, after, &body, endpoint));
+        return Err(failure(status, after, &body, &token));
     }
     let mut lines = BufReader::new(response.into_body().into_reader());
     let mut reader = wire.reader();
@@ -235,15 +279,15 @@ fn retry_after(response: &ureq::http::Response<ureq::Body>) -> Option<u64> {
         .ok()
 }
 
-fn failure(status: u16, after: Option<u64>, body: &str, endpoint: &Endpoint) -> Failure {
+fn failure(status: u16, after: Option<u64>, body: &str, token: &str) -> Failure {
     let body: Value = serde_json::from_str(body).unwrap_or_default();
     let message = ["/error/message", "/0/error/message", "/message"]
         .iter()
         .find_map(|pointer| body.pointer(pointer).and_then(Value::as_str))
         .unwrap_or_default();
-    let message = match &endpoint.key {
-        Some(key) if !key.0.is_empty() => message.replace(&key.0, "…"),
-        _ => message.to_string(),
+    let message = match token.is_empty() {
+        false => message.replace(token, "…"),
+        true => message.to_string(),
     };
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)

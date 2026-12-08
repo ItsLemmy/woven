@@ -980,6 +980,26 @@ fn listed_for(profile: &str, cx: &App) -> (Vec<Arc<str>>, Vec<Arc<str>>) {
     )
 }
 
+fn account_provider(agents: &Agents, wire: &'static dyn agents::model::Wire) -> Provider {
+    use agents::accounts::Row;
+    let maker = agents::provider::maker_of(wire.maker());
+    let (connected, busy, status): (bool, bool, Arc<str>) = match agents.account_row(wire.id()) {
+        Row::SignedIn => (true, false, "".into()),
+        Row::SigningIn => (false, true, "Signing in…".into()),
+        Row::Failed(said) => (false, false, said.into()),
+        Row::Idle => (false, false, "".into()),
+    };
+    Provider {
+        name: wire.name().into(),
+        connected,
+        busy,
+        status,
+        by: maker.map(|(name, ..)| name),
+        glyph: maker.map(|(_, mark, size)| (mark, size)),
+        signs_in: wire.sign_in().map(|oauth| oauth.words),
+    }
+}
+
 fn live_agents(cx: &App) -> LiveAgents {
     let Some(agents) = agents::global(cx) else {
         return LiveAgents::default();
@@ -1003,9 +1023,18 @@ fn live_agents(cx: &App) -> LiveAgents {
                 connected: connected(cli),
                 busy,
                 status,
+                ..Provider::default()
             }
         })
+        .chain(agents::accounts::offered().map(|wire| account_provider(&agents, wire)))
         .collect();
+    let account_models = (agents.loop_accounts().iter()).flat_map(|account| {
+        (account.models.iter()).map(|model| ModelChoice {
+            provider: account.maker.as_ref().into(),
+            id: model.id.as_str().into(),
+            label: plain(&model.name),
+        })
+    });
     let models = (Cli::ALL.into_iter().filter(|cli| connected(*cli)))
         .flat_map(|cli| {
             (agents.task_listing(cli).listed.into_iter()).map(move |(id, label)| ModelChoice {
@@ -1014,6 +1043,7 @@ fn live_agents(cx: &App) -> LiveAgents {
                 label: plain(&label),
             })
         })
+        .chain(account_models)
         .collect();
     let chosen_model = (Cli::ALL.into_iter())
         .find(|cli| connected(*cli))
@@ -1321,6 +1351,13 @@ fn connect(provider: Option<Arc<str>>, cx: &mut App) {
     let Some(agents) = agents::global(cx) else {
         return;
     };
+    let account = (agents::accounts::offered()).find(|wire| match &provider {
+        Some(name) => wire.name() == &**name,
+        None => false,
+    });
+    if let Some(wire) = account {
+        return connect_account(wire, cx);
+    }
     let disconnect = agents.update(cx, |agents, cx| {
         use woven_agents::sign_in::Row;
         let signed_in = |cli: &Cli| agents.found(*cli) == woven_agents::ready::Ready::SignedIn;
@@ -1356,6 +1393,33 @@ fn connect(provider: Option<Arc<str>>, cx: &mut App) {
             }),
             cx,
         );
+    }
+}
+
+fn connect_account(wire: &'static dyn agents::model::Wire, cx: &mut App) {
+    use agents::accounts::Row;
+    let Some(agents) = agents::global(cx) else {
+        return;
+    };
+    let row = agents.read(cx).account_row(wire.id());
+    match row {
+        Row::SigningIn => agents.update(cx, |agents, _| agents.cancel_account_sign_in(wire.id())),
+        Row::SignedIn => dialog::ask_returning(
+            None,
+            format!("Sign out of {}?", wire.name()),
+            "Agent threads using this account will stop until you sign in again.".into(),
+            "Sign Out",
+            Return::Action,
+            Box::new(move |cx| {
+                if let Some(agents) = agents::global(cx) {
+                    agents.update(cx, |agents, cx| agents.sign_out_account(wire.id(), cx));
+                }
+            }),
+            cx,
+        ),
+        Row::Idle | Row::Failed(_) => {
+            agents.update(cx, |agents, cx| agents.sign_in_account(wire.id(), cx))
+        }
     }
 }
 

@@ -13,7 +13,7 @@ fn at_work(road: Road, cx: &mut TestAppContext) -> (Entity<Agents>, Rc<Made>, St
     let agents = agents(&browser, &configs, None, cx);
     agents.update(cx, |agents, cx| {
         agents.set_threads(true, cx);
-        for cli in [Cli::Claude, Cli::Codex] {
+        for cli in [Cli::Claude, Cli::Agy] {
             let found = Found {
                 ready: Ready::SignedIn,
                 ..Default::default()
@@ -53,7 +53,7 @@ fn paused(browser: &Made) -> Vec<String> {
     browser.paused.borrow().clone()
 }
 
-const CLI_ROADS: [Cli; 2] = [Cli::Claude, Cli::Codex];
+const CLI_ROADS: [Cli; 2] = [Cli::Claude, Cli::Agy];
 
 #[gpui::test]
 fn a_threads_media_pauses_as_its_turn_ends_done(cx: &mut TestAppContext) {

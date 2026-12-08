@@ -14,7 +14,6 @@ pub const MARK: &str = "MARK";
 pub const PROJECTS: &str = "PROJECTS";
 pub const PROJECT: &str = "PROJECT";
 pub const PROJECTS_NAME: &str = "projects";
-pub(super) const SESSIONS_NAME: &str = "sessions";
 pub const TASK_DIR: &str = "TASK_DIR";
 pub const CONFIG: &str = "CONFIG";
 pub const CONFIG_MD: &str = "CONFIG_MD";
@@ -30,11 +29,10 @@ pub const ABOVE_MAX: usize = 32 * 80;
 
 const BASE: &str = include_str!("base.sb");
 
-pub const WALLED: [Cli; 2] = [Cli::Claude, Cli::Codex];
+pub const WALLED: [Cli; 1] = [Cli::Claude];
 
 pub fn sign_in(cli: Cli) -> &'static [&'static str] {
     match cli {
-        Cli::Codex => &["auth.json", "auth.lock", "auth.json.lock"],
         Cli::Claude => &[".credentials.json"],
         Cli::Agy => &[],
     }
@@ -42,7 +40,6 @@ pub fn sign_in(cli: Cli) -> &'static [&'static str] {
 
 fn sign_in_temp(cli: Cli) -> Option<&'static str> {
     match cli {
-        Cli::Codex => Some(".auth-"),
         Cli::Claude => Some(".credentials.json.tmp."),
         Cli::Agy => None,
     }
@@ -50,7 +47,7 @@ fn sign_in_temp(cli: Cli) -> Option<&'static str> {
 
 fn sign_in_lock(cli: Cli) -> Option<String> {
     let name = match cli {
-        Cli::Codex | Cli::Agy => return None,
+        Cli::Agy => return None,
         Cli::Claude => ".storage-write.lock",
     };
     Some(format!("(literal {})", under_home(name)))
@@ -58,32 +55,6 @@ fn sign_in_lock(cli: Cli) -> Option<String> {
 
 pub fn kept_out(cli: Cli) -> &'static [&'static str] {
     match cli {
-        Cli::Codex => &[
-            "config.toml",
-            "managed_config.toml",
-            "work.config.toml",
-            ".env",
-            "AGENTS.md",
-            "rules/",
-            "skills/",
-            "prompts/",
-            "plugins/",
-            "hooks/",
-            "hook_outputs/",
-            "bin/",
-            "codex-path/",
-            "codex-resources/",
-            "memories/",
-            "shell_snapshots/",
-            "tmp/",
-            ".tmp/",
-            "sessions/",
-            "archived_sessions/",
-            "state_5.sqlite*",
-            "secrets/",
-            "editor/",
-            "worktrees/",
-        ],
         Cli::Claude => &[
             "CLAUDE.md",
             "settings.json",

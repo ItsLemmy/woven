@@ -446,7 +446,7 @@ prefs! {
     CodexStarts => (Providers, STARTS, "Codex", "Over MCP. A task's chip changes only that task.", "mcp app level tier access start session"),
     OtherAppStarts => (Providers, STARTS, "Another MCP app", "Over MCP. A task's chip changes only that task.", "mcp app level tier access start session"),
     CommandStarts => (Providers, STARTS, "Woven command", "Shared by every program that runs it in a terminal.", "cli terminal command level tier access start session"),
-    Threads => (Threads, "Defaults", "Let your threads use Woven", "Your own claude or codex CLI works in an Agent Space.", "assistant tasks"),
+    Threads => (Threads, "Defaults", "Let your threads use Woven", "Your own claude or agy CLI works in an Agent Space.", "assistant tasks"),
     ThreadAccess => (Threads, "Defaults", "Default access mode", "How much a new thread may do before it asks you.", "look work full tier level"),
     ReasoningEffort => (Threads, "Defaults", "Reasoning effort", "How long threads think before they act.", "thinking"),
     PrivateThreads => (Threads, "Defaults", "Allow starting threads in Private windows", "Off by default. Ephemeral logged-out thread; normal agents never see Private tabs.", "incognito"),
@@ -730,10 +730,18 @@ pub struct Provider {
     pub connected: bool,
     pub busy: bool,
     pub status: Arc<str>,
+    pub by: Option<&'static str>,
+    pub glyph: Option<(&'static str, f32)>,
+    pub signs_in: Option<&'static str>,
 }
 
 impl Provider {
     pub fn maker(&self) -> Option<(&'static str, u32)> {
+        match self.by {
+            Some("Anthropic") => return Some(("Anthropic", 0xD97757FF)),
+            Some("OpenAI") => return Some(("OpenAI", 0x10A37FFF)),
+            _ => {}
+        }
         match &*self.name {
             "Claude" => Some(("Anthropic", 0xD97757FF)),
             "Codex" => Some(("OpenAI", 0x10A37FFF)),
@@ -742,6 +750,9 @@ impl Provider {
     }
 
     pub fn mark(&self) -> Option<(&'static str, f32)> {
+        if self.glyph.is_some() {
+            return self.glyph;
+        }
         match &*self.name {
             "Claude" => Some(("makers/claude-spark.svg", 15.)),
             "Codex" => Some(("makers/openai-blossom.svg", 26.)),
@@ -767,8 +778,9 @@ impl Provider {
     pub fn action(&self) -> &'static str {
         match (self.busy, self.connected) {
             (true, _) => "Cancel",
+            (false, true) if self.signs_in.is_some() => "Sign Out",
             (false, true) => "Disconnect",
-            (false, false) => "Connect",
+            (false, false) => self.signs_in.unwrap_or("Connect"),
         }
     }
 }
@@ -3293,6 +3305,17 @@ mod tests {
             (&*provider.cue(), provider.action()),
             ("Not connected", "Connect")
         );
+        let account = Provider {
+            name: "Elsewhere".into(),
+            signs_in: Some("Continue with Elsewhere"),
+            ..Provider::default()
+        };
+        assert_eq!(account.action(), "Continue with Elsewhere");
+        let account = Provider {
+            connected: true,
+            ..account
+        };
+        assert_eq!(account.action(), "Sign Out");
         provider.busy = true;
         provider.status = "Signing in…".into();
         assert_eq!(

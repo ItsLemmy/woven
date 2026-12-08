@@ -3,7 +3,6 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::codex;
 
 pub fn launch(cli: Cli) -> Launch {
     Launch {
@@ -57,14 +56,8 @@ fn a_threads_start_sets_none_of_its_assistants_helper_variables() {
         names
     };
     assert_eq!(names(Cli::Claude), ["PATH"]);
-    let mut codex = vec![
-        "PATH".to_string(),
-        crate::bridge::TOKEN.to_string(),
-        codex::HOME_VAR.to_string(),
-    ];
-    codex.sort();
-    assert_eq!(names(Cli::Codex), codex);
-    for cli in [Cli::Claude, Cli::Codex] {
+    assert_eq!(names(Cli::Agy), ["PATH"]);
+    for cli in Cli::ALL {
         assert!(
             !kept(cli).iter().any(|name| name.contains("SUBAGENT")),
             "{cli:?}"
@@ -181,7 +174,6 @@ fn only_claude_takes_an_effort() {
         Cli::Claude.efforts(),
         ["low", "medium", "high", "xhigh", "max"]
     );
-    assert!(Cli::Codex.efforts().is_empty());
 }
 
 #[test]
@@ -346,452 +338,6 @@ fn a_failure_says_why_in_words_never_a_code() {
 }
 
 #[test]
-fn codex_starts_in_its_home_of_ilos() {
-    let home = (set(&launch(Cli::Codex)).into_iter())
-        .find(|(name, _)| name == codex::HOME_VAR)
-        .map(|(_, home)| PathBuf::from(home));
-    assert_eq!(home, Some(codex::home()));
-    assert_ne!(codex::home(), crate::clients::home().join(".codex"));
-    assert!(kept(Cli::Codex).contains(&codex::HOME_VAR));
-    assert_eq!(crate::wall::cli_home(Cli::Codex).0, codex::home());
-}
-
-#[test]
-fn codexs_thread_has_the_browser_alone() {
-    let params = codex::thread_params(&launch(Cli::Codex), NAME);
-    let config = &params["config"];
-    for feature in [
-        "shell_tool",
-        "unified_exec",
-        "apps",
-        "plugins",
-        "hooks",
-        "memories",
-        "multi_agent",
-    ] {
-        assert_eq!(
-            config[format!("features.{feature}")],
-            json!(false),
-            "{feature}"
-        );
-    }
-    assert_eq!(config["web_search"], json!("disabled"));
-    assert!(config.get("tools.web_search").is_none(), "{config}");
-    assert_eq!(config["project_doc_max_bytes"], json!(0));
-    assert_eq!(
-        config[format!("mcp_servers.{SERVER}").as_str()]["command"],
-        json!("/app/mcp-bridge")
-    );
-    assert_eq!(
-        config[format!("mcp_servers.{SERVER}").as_str()]["env"]["BROWSER_AGENT_TOKEN"],
-        json!("secret")
-    );
-    assert_eq!(
-        config[format!("mcp_servers.{SERVER}").as_str()]["enabled_tools"],
-        json!(["open_tab", "finish"])
-    );
-    assert_eq!(
-        config[format!("mcp_servers.{SERVER}").as_str()]["tools"]["finish"]["approval_mode"],
-        json!("approve")
-    );
-    assert_eq!(
-        config[format!("mcp_servers.{SERVER}").as_str()]["omit_tools_from"],
-        json!(["code_mode"])
-    );
-    assert_eq!(
-        config[format!("mcp_servers.{SERVER}").as_str()]["supports_parallel_tool_calls"],
-        json!(true)
-    );
-    assert_eq!(config["agents.max_depth"], json!(0));
-    assert_eq!(config["skills.include_instructions"], json!(false));
-    assert_eq!(params["approvalPolicy"], json!("never"));
-    assert_eq!(params["permissions"], json!(NAME));
-    assert!(params.get("sandbox").is_none(), "{params}");
-    assert_eq!(params.get("ephemeral"), None);
-    assert_eq!(params["cwd"], json!("/tmp/Tasks/task-1"));
-    assert_eq!(params["model"], json!("haiku"));
-}
-
-#[test]
-fn a_thread_with_pages_alone_has_no_read_root() {
-    let params = codex::thread_params(&launch(Cli::Codex), NAME);
-    assert_eq!(
-        params["config"][format!("permissions.{NAME}").as_str()],
-        json!({ "filesystem": { ":root": "deny" }, "network": { "enabled": false } })
-    );
-}
-
-#[test]
-fn a_thread_with_files_reads_its_own_alone() {
-    let reads = vec![
-        PathBuf::from("/Users/a/Granted"),
-        PathBuf::from("/tmp/Tasks/task-1-attached"),
-    ];
-    let params = codex::thread_params(
-        &Launch {
-            reads,
-            ..launch(Cli::Codex)
-        },
-        NAME,
-    );
-    assert_eq!(
-        params["config"][format!("permissions.{NAME}").as_str()],
-        json!({
-            "filesystem": {
-                ":root": "deny",
-                "/Users/a/Granted": "read",
-                "/tmp/Tasks/task-1-attached": "read",
-            },
-            "network": { "enabled": false },
-        })
-    );
-}
-
-#[test]
-fn no_thread_starts_without_its_profile() {
-    for (agent, fits) in [
-        (
-            Some("ilo/0.172.0 (Mac OS 26.1.0; arm64) iTerm.app/3.6"),
-            true,
-        ),
-        (Some("ilo/0.180.2 (Ubuntu 24.4.0; x86_64) unknown"), true),
-        (Some("ilo/1.0.0-alpha.3 (Windows 11; x86_64)"), true),
-        (Some("ilo/0.171.9 (Mac OS 26.1.0; arm64)"), false),
-        (Some("ilo/0.172 (Mac OS 26.1.0; arm64)"), false),
-        (Some("ilo (Mac OS 26.1.0; arm64)"), false),
-        (Some(""), false),
-        (None, false),
-    ] {
-        assert_eq!(codex::fits(agent), fits, "{agent:?}");
-    }
-    for (printed, fits) in [
-        ("codex-cli 0.172.0\n", true),
-        ("codex-cli 0.180.2", true),
-        ("codex-cli 1.0.0-alpha.3\n", true),
-        ("codex-cli 0.171.9\n", false),
-        ("codex-cli 0.172\n", false),
-        ("codex-cli\n", false),
-        ("", false),
-        ("codex-cli 0.160.0\ncodex-cli 0.172.0\n", false),
-    ] {
-        assert_eq!(codex::fits_version(printed), fits, "{printed:?}");
-    }
-    let stdin = std::sync::Mutex::new(None);
-    let launch = launch(Cli::Codex);
-    let old = json!({ "id": 1, "result": { "userAgent": "ilo/0.160.0 (Mac OS 26.1.0; arm64)" } });
-    assert!(matches!(
-        codex::read(&old, &codex::State::default(), &stdin, &launch)[..],
-        [Out::Ended(Some(Failure::NeedsUpdate))]
-    ));
-    let unasked = json!({ "id": 2, "result": { "thread": { "id": "t1" },
-        "activePermissionProfile": { "id": NAME } } });
-    assert!(matches!(
-        codex::read(&unasked, &codex::State::default(), &stdin, &launch)[..],
-        [Out::Gone(_)]
-    ));
-
-    let (one, other) = (codex::State::default(), codex::State::default());
-    for state in [&one, &other] {
-        assert_eq!(codex::read(&INITIALIZED, state, &stdin, &launch), vec![]);
-    }
-    let (asked, elsewhere) = (one.profile().unwrap(), other.profile().unwrap());
-    for name in [&asked, &elsewhere] {
-        let random = name.strip_prefix(codex::PROFILE).expect("ilo's profile");
-        assert!(
-            random.len() == 16 && random.bytes().all(|byte| byte.is_ascii_hexdigit()),
-            "{name}"
-        );
-    }
-    assert_ne!(asked, elsewhere, "two starts share a profile's name");
-    let answered = |id: Value| json!({ "id": 2, "result": { "thread": { "id": "t1" }, "activePermissionProfile": id } });
-    for answer in [
-        json!({ "id": 2, "result": { "thread": { "id": "t1" } } }),
-        answered(Value::Null),
-        answered(json!({ "id": ":read-only" })),
-        answered(json!({ "id": ":workspace", "extends": asked })),
-        answered(json!({ "id": elsewhere })),
-        answered(json!({ "id": NAME })),
-        answered(json!({ "id": codex::PROFILE })),
-        answered(json!({ "id": "ilo-thread" })),
-    ] {
-        assert!(
-            matches!(
-                codex::read(&answer, &one, &stdin, &launch)[..],
-                [Out::Gone(_)]
-            ),
-            "{answer}"
-        );
-    }
-    assert_eq!(
-        codex::read(&answered(json!({ "id": asked })), &one, &stdin, &launch),
-        vec![]
-    );
-}
-
-#[test]
-fn each_start_names_its_own_profile() {
-    let names: Vec<String> = (0..2).map(|_| codex::profile_name()).collect();
-    assert_ne!(names[0], names[1]);
-    let stdin = std::sync::Mutex::new(None);
-    let launch = launch(Cli::Codex);
-    let (one, other) = (codex::State::default(), codex::State::default());
-    for state in [&one, &other] {
-        assert_eq!(codex::read(&INITIALIZED, state, &stdin, &launch), vec![]);
-    }
-    let answer = |state: &codex::State| {
-        json!({ "id": 2, "result": { "thread": { "id": "t1" },
-            "activePermissionProfile": { "id": state.profile() } } })
-    };
-    assert_ne!(one.profile(), other.profile());
-    assert!(matches!(
-        codex::read(&answer(&other), &one, &stdin, &launch)[..],
-        [Out::Gone(_)]
-    ));
-    assert_eq!(codex::read(&answer(&one), &one, &stdin, &launch), vec![]);
-}
-
-const NAME: &str = "ilo-thread-0123456789abcdef";
-
-static INITIALIZED: std::sync::LazyLock<Value> = std::sync::LazyLock::new(
-    || json!({ "id": 1, "result": { "userAgent": "ilo/0.172.0 (Mac OS 26.1.0; arm64)" } }),
-);
-
-#[cfg(unix)]
-#[test]
-fn a_command_reading_outside_the_threads_folders_is_refused() {
-    let dir = std::env::temp_dir().join(format!("ilo-codex-reads-{}", std::process::id()));
-    _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let outside = dir.join("outside");
-    std::fs::write(&outside, "not the thread's").unwrap();
-    let run = |name: &str, profile: &str| {
-        let stand_in = dir.join(name);
-        let script = r#"#!/bin/sh
-dir=$(dirname "$0")
-while IFS= read -r line; do
-printf '%s\n' "$line" >> "$0.heard"
-case "$line" in
-*'"method":"initialize"'*) echo '{"id":1,"result":{"userAgent":"ilo/0.172.0 (Mac OS 26.1.0; arm64)","codexHome":"/nonexistent","platformFamily":"unix","platformOs":"macos"}}' ;;
-*'"method":"thread/start"'*) name=$(printf '%s' "$line" | sed -n 's/.*"permissions":"\([^"]*\)".*/\1/p'); echo '{"id":2,"result":{"thread":{"id":"t1"},"activePermissionProfile":PROFILE}}' ;;
-*'"method":"turn/start"'*) echo '{"id":7,"method":"item/commandExecution/requestApproval","params":{"threadId":"t1","turnId":"u1","itemId":"c1","command":"cat '"$dir"'/outside"}}' ;;
-*'"id":7'*) echo '{"method":"turn/completed","params":{"turn":{"id":"u1","status":"completed"}}}' ;;
-esac
-done
-"#
-        .replace("PROFILE", profile);
-        std::fs::write(&stand_in, script).unwrap();
-        std::fs::set_permissions(
-            &stand_in,
-            std::os::unix::fs::PermissionsExt::from_mode(0o700),
-        )
-        .unwrap();
-        let mut launch = launch(Cli::Codex);
-        (launch.program, launch.path) = (stand_in.clone(), Some("/usr/bin:/bin".into()));
-        launch.dir = dir.join(format!("{name}-task"));
-        launch.config = dir.join(format!("{name}-task.json"));
-        let (events, mut said) = futures::channel::mpsc::unbounded();
-        let process = Process::start(&launch, "task-1", "Read the file.", events).unwrap();
-        let mut outs = Vec::new();
-        while let Some(event) = futures::executor::block_on(futures::StreamExt::next(&mut said)) {
-            let ended = matches!(event.out, Out::Ended(_) | Out::Gone(_));
-            outs.push(event.out);
-            if ended {
-                break;
-            }
-        }
-        drop(process);
-        let heard = std::fs::read_to_string(stand_in.with_extension("heard")).unwrap_or_default();
-        let heard: Vec<Value> = (heard.lines())
-            .filter_map(|line| serde_json::from_str(line).ok())
-            .collect();
-        (outs, heard)
-    };
-    let method = |heard: &[Value], name: &str| {
-        (heard.iter())
-            .find(|line| line["method"] == json!(name))
-            .cloned()
-    };
-
-    let (outs, heard) = run("held", r#"{"id":"'"$name"'"}"#);
-    let start = method(&heard, "thread/start").expect("a thread was asked for");
-    let name = start["params"]["permissions"].as_str().unwrap_or_default();
-    assert!(name.starts_with(codex::PROFILE), "{start}");
-    assert!(start["params"].get("sandbox").is_none(), "{start}");
-    assert_eq!(
-        start["params"]["config"][format!("permissions.{name}").as_str()],
-        json!({ "filesystem": { ":root": "deny" }, "network": { "enabled": false } })
-    );
-    let answer = (heard.iter())
-        .find(|line| line["id"] == json!(7))
-        .expect("the command was answered");
-    assert_eq!(answer["result"], json!({ "decision": "decline" }));
-    assert_eq!(outs.last(), Some(&Out::Ended(None)));
-
-    for (name, profile) in [
-        ("unheld", "null"),
-        ("stale", r#"{"id":"ilo-thread-0000000000000000"}"#),
-    ] {
-        let (outs, heard) = run(name, profile);
-        assert!(method(&heard, "thread/start").is_some(), "{name}");
-        assert!(method(&heard, "turn/start").is_none(), "{name}: {heard:?}");
-        assert!(
-            matches!(outs.last(), Some(Out::Gone(_))),
-            "{name}: {outs:?}"
-        );
-    }
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
-fn codexs_messages_limits_and_failures() {
-    let state = codex::State::default();
-    let stdin = std::sync::Mutex::new(None);
-    let launch = launch(Cli::Codex);
-    let read = |line: Value| codex::read(&line, &state, &stdin, &launch);
-    assert_eq!(read(INITIALIZED.clone()), vec![]);
-    assert_eq!(
-        read(json!({ "id": 2, "result": { "thread": { "id": "t1" },
-            "activePermissionProfile": { "id": state.profile() } } })),
-        vec![]
-    );
-    assert_eq!(
-        read(json!({ "method": "turn/started", "params": { "turn": { "id": "u1" } } })),
-        vec![]
-    );
-    assert_eq!(
-        read(
-            json!({ "method": "item/completed", "params": { "item": { "type": "agentMessage", "text": "On it." } } })
-        ),
-        vec![]
-    );
-    read(
-        json!({ "method": "account/rateLimits/updated", "params": { "rateLimits": {
-        "primary": { "usedPercent": 100, "resetsAt": 1_800_000_000u64 },
-        "secondary": { "usedPercent": 40, "resetsAt": 1_900_000_000u64 },
-    } } }),
-    );
-    read(
-        json!({ "method": "error", "params": { "willRetry": true, "error": { "message": "retrying" } } }),
-    );
-    read(
-        json!({ "method": "error", "params": { "willRetry": false, "error": {
-        "message": "You've hit your usage limit.", "codexErrorInfo": "usageLimitExceeded",
-    } } }),
-    );
-    assert_eq!(
-        read(
-            json!({ "method": "turn/completed", "params": { "turn": { "id": "u1", "status": "failed" } } })
-        ),
-        vec![
-            Out::Said("On it.".into()),
-            Out::Ended(Some(Failure::Limit(Some(1_800_000_000))))
-        ]
-    );
-    assert_eq!(
-        read(
-            json!({ "method": "turn/completed", "params": { "turn": { "id": "u2", "status": "failed",
-            "error": { "message": "no", "codexErrorInfo": "unauthorized" } } } })
-        ),
-        vec![Out::Ended(Some(Failure::SignedOut))]
-    );
-    assert_eq!(
-        read(
-            json!({ "method": "turn/completed", "params": { "turn": { "id": "u3", "status": "interrupted" } } })
-        ),
-        vec![Out::Ended(None)]
-    );
-}
-
-fn codex_turn(lines: &[Value]) -> Vec<Out> {
-    let state = codex::State::default();
-    let stdin = std::sync::Mutex::new(None);
-    let launch = launch(Cli::Codex);
-    let read = |line: Value| codex::read(&line, &state, &stdin, &launch);
-    assert_eq!(read(INITIALIZED.clone()), vec![]);
-    let thread = json!({ "id": 2, "result": { "thread": { "id": "t1" },
-        "activePermissionProfile": { "id": state.profile() } } });
-    assert_eq!(read(thread), vec![]);
-    let mut outs = Vec::new();
-    for line in lines {
-        outs.extend(read(line.clone()));
-    }
-    outs
-}
-
-fn codex_message(method: &str, id: &str, text: &str) -> Value {
-    json!({ "method": method, "params": { "threadId": "t1", "turnId": "u1", "item": {
-        "type": "agentMessage", "id": id, "text": text, "phase": null, "moderation": null,
-        "memoryCitation": null, "delivery": null, "questions": null,
-    } } })
-}
-
-fn codex_said(outs: &[Out]) -> Vec<String> {
-    (outs.iter())
-        .filter_map(|out| match out {
-            Out::Said(text) => Some(text.clone()),
-            _ => None,
-        })
-        .collect()
-}
-
-#[test]
-fn a_codex_turn_says_its_reply_once() {
-    let started = json!({ "method": "turn/started", "params": { "threadId": "t1",
-        "turn": { "id": "u1", "status": "inProgress", "items": [] } } });
-    let completed = json!({ "method": "turn/completed", "params": { "threadId": "t1",
-        "turn": { "id": "u1", "status": "completed", "items": [], "error": null } } });
-    let delta = |id: &str, delta: &str| {
-        json!({ "method": "item/agentMessage/delta", "params": {
-            "threadId": "t1", "turnId": "u1", "itemId": id, "delta": delta } })
-    };
-    let usage = json!({ "method": "thread/tokenUsage/updated", "params": { "threadId": "t1",
-        "turnId": "u1", "tokenUsage": { "total": { "totalTokens": 900 } } } });
-    let retrying = json!({ "method": "error", "params": { "threadId": "t1", "turnId": "u1",
-        "willRetry": true, "error": { "message": "Reconnecting... 2/5", "codexErrorInfo": null } } });
-    let hi = "Hi! What would you like to work on?";
-    let hey = "Hey! What would you like to work on?";
-    let corrected = vec![
-        started.clone(),
-        codex_message("item/started", "msg_1", ""),
-        delta("msg_1", "Hi!"),
-        delta("msg_1", " What would you like to work on?"),
-        codex_message("item/completed", "msg_1", hi),
-        codex_message("item/completed", "msg_1", hey),
-        usage.clone(),
-        completed.clone(),
-    ];
-    let retried = vec![
-        started.clone(),
-        codex_message("item/started", "msg_1", ""),
-        codex_message("item/completed", "msg_1", hi),
-        retrying,
-        codex_message("item/started", "msg_2", ""),
-        codex_message("item/completed", "msg_2", hey),
-        usage,
-        completed.clone(),
-    ];
-    for (name, lines) in [("corrected", corrected), ("retried", retried)] {
-        let outs = codex_turn(&lines);
-        assert_eq!(codex_said(&outs), [hey], "{name}: {outs:?}");
-        assert_eq!(outs.last(), Some(&Out::Ended(None)), "{name}");
-    }
-
-    let call = |method: &str| {
-        json!({ "method": method, "params": { "threadId": "t1", "turnId": "u1", "item": {
-            "type": "mcpToolCall", "id": "call_1", "server": "browser", "tool": "open" } } })
-    };
-    let outs = codex_turn(&[
-        started,
-        codex_message("item/completed", "msg_1", "Opening it."),
-        call("item/started"),
-        call("item/completed"),
-        codex_message("item/completed", "msg_2", "It's open."),
-        completed,
-    ]);
-    assert_eq!(codex_said(&outs), ["Opening it.", "It's open."]);
-}
-
-#[test]
 fn claudes_sign_in_status() {
     assert!(crate::ready::claude_signed_in(
         r#"{"loggedIn":true,"authMethod":"claude.ai"}"#
@@ -873,55 +419,11 @@ fn a_claude_models_version_is_read_from_the_id_it_resolves_to() {
 }
 
 #[test]
-fn codexs_models_are_kept_with_the_hidden_ones_apart() {
-    use crate::ready::{Found, Models, Ready, codex_listed};
-    let answer: Value =
-        serde_json::from_str(include_str!("answers/codex-0.167.1-model-list.json")).unwrap();
-    let listed = codex_listed(&answer);
-    assert_eq!(listed.default.as_deref(), Some("GPT-6.1-Sol"));
-    assert_eq!(
-        listed.listed[..3],
-        pairs(&[
-            ("gpt-6.1-sol", "GPT-6.1-Sol"),
-            ("gpt-6-astra", "GPT-6-Astra"),
-            ("gpt-6-sol", "GPT-6-Sol"),
-        ])
-    );
-    assert_eq!(listed.listed.len(), 9);
-    let hidden = codex_listed(&json!({ "id": 2, "result": { "data": [
-        { "id": "gpt-5-codex", "displayName": "GPT-5 Codex", "hidden": false },
-        { "id": "old", "displayName": "Old", "hidden": true, "isDefault": true },
-        { "id": "bare" },
-    ], "nextCursor": null } }));
-    assert_eq!(
-        hidden,
-        Models {
-            listed: pairs(&[("gpt-5-codex", "GPT-5 Codex"), ("bare", "bare")]),
-            default: Some("Old".into()),
-            default_id: Some("old".into()),
-            more: pairs(&[("old", "Old")]),
-        },
-        "a hidden default is still named, and the hidden ones kept for More Models"
-    );
-    let found = Found {
-        ready: Ready::SignedIn,
-        models: Some(hidden),
-        ..Default::default()
-    };
-    assert_eq!(Found::from_saved(&found.saved()), found, "kept across runs");
-    let unasked = Found {
-        ready: Ready::SignedIn,
-        ..Default::default()
-    };
-    assert_eq!(Found::from_saved(&unasked.saved()), unasked);
-}
-
-#[test]
 fn a_list_saved_before_the_cli_named_its_default_is_read() {
     use crate::ready::{Found, Models};
-    let codex = json!({ "ready": "signed-in", "models": [["gpt-5.5", "GPT-5.5"]] });
+    let saved = json!({ "ready": "signed-in", "models": [["gpt-5.5", "GPT-5.5"]] });
     assert_eq!(
-        Found::from_saved(&codex).models,
+        Found::from_saved(&saved).models,
         Some(Models {
             listed: pairs(&[("gpt-5.5", "GPT-5.5")]),
             ..Models::default()
@@ -1015,58 +517,6 @@ fn claude_runs_locked_down() {
 }
 
 #[cfg(unix)]
-#[test]
-#[ignore]
-fn codex_runs_locked_down() {
-    let found = crate::ready::look(Cli::Codex);
-    let program = found.program.expect("codex installed");
-    let dir = std::env::temp_dir().join(format!("ilo-codex-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let stub = dir.join("stub.py");
-    std::fs::write(&stub, STUB).unwrap();
-    let mut launch = launch(Cli::Codex);
-    (launch.program, launch.path) = (program, found.path);
-    launch.dir = dir.join("task");
-    launch.config = dir.join("task.json");
-    launch.model = std::env::var("ILO_CODEX_MODEL").ok();
-    launch.server = Server {
-        command: "/usr/bin/python3".into(),
-        args: vec!["-I".into(), stub.display().to_string()],
-        token: "t".into(),
-    };
-    launch.tools = vec!["probe_echo".into()];
-    let (events, mut said) = futures::channel::mpsc::unbounded();
-    let first = "First list the exact names of every tool or function you can call, comma separated. \
-                 Then call probe_echo with the text hi, and say what it answered.";
-    let process = Process::start(&launch, "task-1", first, events).unwrap();
-    let mut outs = Vec::new();
-    while let Some(event) = futures::executor::block_on(futures::StreamExt::next(&mut said)) {
-        let ended = matches!(event.out, Out::Ended(_) | Out::Gone(_));
-        outs.push(event.out);
-        if ended {
-            break;
-        }
-    }
-    drop(process);
-    let calls = std::fs::read_to_string(dir.join("calls.log")).unwrap_or_default();
-    eprintln!("{outs:#?}\n{calls}");
-    assert!(
-        calls.contains("\"probe_echo\""),
-        "the stub's tool was called"
-    );
-    assert!(
-        outs.iter()
-            .any(|out| matches!(out, Out::Said(text) if text.contains("echo")))
-    );
-    assert!(
-        matches!(outs.last(), Some(Out::Ended(None))),
-        "{:?}",
-        outs.last()
-    );
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-#[cfg(unix)]
 const STUB: &str = r#"
 import json, os, sys
 log = open(os.path.join(os.path.dirname(__file__), "calls.log"), "a")
@@ -1136,7 +586,7 @@ fn only_a_walled_claude_is_started_with_the_walls_knobs() {
 
     let bare = set(&walled(Cli::Claude, None));
     assert!(!bare.iter().any(|(name, _)| name == "CLAUDE_CODE_TMPDIR"));
-    assert_eq!(set(&walled(Cli::Codex, None)), set(&launch(Cli::Codex)));
+    assert_eq!(set(&walled(Cli::Agy, None)), set(&launch(Cli::Agy)));
 }
 
 fn listening(cli: Cli) -> Launch {
@@ -1312,7 +762,6 @@ fn claude_has_neither_its_providers_search_nor_its_fetch() {
         hosts(Cli::Claude),
         ["api.anthropic.com", "platform.claude.com"]
     );
-    assert_eq!(hosts(Cli::Codex), ["chatgpt.com", "auth.openai.com"]);
 }
 
 fn init(tools: &[&str], servers: &[&str]) -> Value {
@@ -1479,31 +928,6 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done."}'
     drop(process);
     assert!(!dir.join("acted").exists(), "the stand-in acted");
     _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn codexs_own_search_says_nothing() {
-    let state = codex::State::default();
-    let stdin = std::sync::Mutex::new(None);
-    let launch = launch(Cli::Codex);
-    let read = |line: Value| codex::read(&line, &state, &stdin, &launch);
-    let item = |method: &str, action: Value| {
-        json!({ "method": method, "params": { "item": {
-            "type": "webSearch", "id": "w1", "query": "https://timetables.example/lisbon",
-            "action": action,
-            "results": [{ "title": "Night train", "url": "https://timetables.example/lisbon" }],
-        } } })
-    };
-    for action in [
-        json!({ "type": "search", "query": "night trains to Lisbon" }),
-        json!({ "type": "search", "queries": ["trains", "buses"] }),
-        json!({ "type": "openPage", "url": "https://timetables.example/lisbon" }),
-        Value::Null,
-    ] {
-        for method in ["item/started", "item/completed"] {
-            assert_eq!(read(item(method, action.clone())), [], "{method} {action}");
-        }
-    }
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -1692,5 +1116,4 @@ fn antigravity_reads_its_turns_as_stream_json_with_its_model_and_effort() {
         (Cli::Agy.name(), Cli::Agy.program()),
         ("Antigravity", "agy")
     );
-    assert!(!Cli::Agy.switches_model());
 }
