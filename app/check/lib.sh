@@ -596,7 +596,8 @@ event_now() {
 event_within() {
   local secs=$1 deadline
   shift
-  deadline=$((SECONDS + secs))
+  # dash has no $SECONDS; an empty one made every wait give up after its first look.
+  deadline=$((${SECONDS:-$(date +%s)} + secs))
   drive_events_file
   wait_begins
   while :; do
@@ -606,7 +607,7 @@ event_within() {
       fail "the app exited during a wait for $* in step $step; the step's events:
 $(step_events)"
     fi
-    [ "$SECONDS" -lt "$deadline" ] || break
+    [ "${SECONDS:-$(date +%s)}" -lt "$deadline" ] || break
     sleep 0.02
   done
   event_missed="waited $secs s for $* in step $step; the step's events:

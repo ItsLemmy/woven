@@ -821,9 +821,9 @@ edge_side() {
     fail "$2, the window has no child window flush with its $1 edge for the tab there: $(printf '%s\n' "$laid" | tr '\n' ';')"
 }
 edge_back() {
-  local until=$((SECONDS + 20))
+  local until=$((${SECONDS:-$(date +%s)} + 20))
   until edge_found "$1"; do
-    [ "$SECONDS" -lt "$until" ] ||
+    [ "${SECONDS:-$(date +%s)}" -lt "$until" ] ||
       fail "$2, the window had no child window flush with its $1 edge for the tab there after 20 s: $(printf '%s\n' "$laid" | tr '\n' ';')"
   done
 }
