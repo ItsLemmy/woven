@@ -89,7 +89,8 @@ Space* RestoreSpace(Window& window,
                     const std::string& profile,
                     const SavedSpace& saved,
                     bc_id id = 0,
-                    size_t at = SIZE_MAX);
+                    size_t at = SIZE_MAX,
+                    bool launching = false);
 
 void LoadSession(base::OnceClosure loaded);
 
@@ -145,6 +146,7 @@ struct Settings {
   bool notification_prompts = true;
   int appearance = 0;
   bool space_header = false;
+  bool restore_pinned_urls = false;
   settings_values::Values values;
 };
 

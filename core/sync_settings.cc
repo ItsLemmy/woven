@@ -64,6 +64,7 @@ constexpr Switch kSwitches[] = {
     {"ask_where_to_save", &Settings::ask_where_to_save},
     {"notification_prompts", &Settings::notification_prompts},
     {"space_header", &Settings::space_header},
+    {"restore_pinned_urls", &Settings::restore_pinned_urls},
 };
 constexpr char kLittleArchiveAfter[] = "little_archive_after";
 constexpr char kHoverKinds[] = "hover_kinds";

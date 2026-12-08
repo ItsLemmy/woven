@@ -44,6 +44,8 @@ bool AgentUsePageTool(const char* agent,
                       const char* input,
                       void (*done)(void* context, const char* answer),
                       void* context);
+bool RestorePinnedUrls();
+void SetRestorePinnedUrls(bool restore);
 
 void ClosePictureInPicture(content::WebContents* contents);
 gfx::Rect ToRect(bc_rect rect);

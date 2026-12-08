@@ -437,3 +437,16 @@ void bc_page_favicon(const char* url) {
 size_t bc_url_site(const char* url, char* site, size_t capacity) {
   return CopyString(browser_core::SiteOf(GURL(url ? url : "")), site, capacity);
 }
+
+namespace browser_core::api {
+
+bool RestorePinnedUrls() {
+  return UserSettings().restore_pinned_urls;
+}
+
+void SetRestorePinnedUrls(bool restore) {
+  UserSettings().restore_pinned_urls = restore;
+  SessionChanged();
+}
+
+}

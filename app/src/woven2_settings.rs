@@ -95,6 +95,10 @@ pub trait AppHost {
         Vec::new()
     }
     fn remove_ad_filter(&self, _line: &str) {}
+    fn restore_pinned_urls(&self) -> Option<bool> {
+        None
+    }
+    fn set_restore_pinned_urls(&self, _on: bool) {}
 }
 
 pub fn room_to_open(asked: Option<SettingsRoom>, kept: Option<SettingsRoom>) -> SettingsRoom {
@@ -300,6 +304,7 @@ pub struct Live {
     pub ask_where_to_save: bool,
     pub archive_after: f64,
     pub unload_idle_tabs: bool,
+    pub restore_pinned_urls: Option<bool>,
     pub page_zoom: f64,
     pub warn_moving_profiles: bool,
     pub ad_blocking: bool,
@@ -337,6 +342,7 @@ impl Default for Live {
             ask_where_to_save: prefs.ask_where_to_save,
             archive_after: 12. * 3600.,
             unload_idle_tabs: prefs.unload_idle_tabs,
+            restore_pinned_urls: prefs.restore_pinned_urls,
             page_zoom: 1.,
             warn_moving_profiles: prefs.ask_before_profile_move,
             ad_blocking: prefs.shield,
@@ -509,6 +515,7 @@ pub fn build_settings_snapshot(live: &Live) -> SettingsState {
         ask_where_to_save: live.ask_where_to_save,
         archive_after: archive_choice(live.archive_after),
         unload_idle_tabs: live.unload_idle_tabs,
+        restore_pinned_urls: live.restore_pinned_urls,
         page_zoom: nearest(&ZOOM_FACTORS, live.page_zoom),
         ask_before_profile_move: live.warn_moving_profiles,
         shield: live.ad_blocking,
@@ -589,6 +596,7 @@ pub enum CoreSwitch {
     WarnBeforeQuitting,
     AskWhereToSave,
     UnloadIdleTabs,
+    RestorePinnedUrls,
     WarnMovingProfiles,
     AdBlocking,
     HideCookieNotices,
@@ -723,6 +731,10 @@ fn pref_effect(pref: Pref, state: &SettingsState) -> Effect {
         Pref::AskBeforeQuitting => core(CoreSwitch::WarnBeforeQuitting, p.ask_before_quitting),
         Pref::AskWhereToSave => core(CoreSwitch::AskWhereToSave, p.ask_where_to_save),
         Pref::UnloadIdleTabs => core(CoreSwitch::UnloadIdleTabs, p.unload_idle_tabs),
+        Pref::RestorePinnedUrls => match p.restore_pinned_urls {
+            Some(on) => core(CoreSwitch::RestorePinnedUrls, on),
+            None => Effect::Kept(pref),
+        },
         Pref::AskBeforeProfileMove => {
             core(CoreSwitch::WarnMovingProfiles, p.ask_before_profile_move)
         }
@@ -1157,6 +1169,7 @@ pub fn gather(services: &Services, cx: &App) -> Live {
         ask_where_to_save: bc_safe::ask_where_to_save(),
         archive_after: bc_safe::archive_after(),
         unload_idle_tabs: bc_safe::unload_idle_tabs(),
+        restore_pinned_urls: services.app.restore_pinned_urls(),
         page_zoom: bc_safe::page_zoom(),
         warn_moving_profiles: bc_safe::warn_moving_profiles(),
         ad_blocking: bc_safe::ad_blocking(),
@@ -1201,6 +1214,7 @@ fn set_core(switch: CoreSwitch, on: bool) {
         CoreSwitch::WarnBeforeQuitting => bc_safe::set_warn_before_quitting(on),
         CoreSwitch::AskWhereToSave => bc_safe::set_ask_where_to_save(on),
         CoreSwitch::UnloadIdleTabs => bc_safe::set_unload_idle_tabs(on),
+        CoreSwitch::RestorePinnedUrls => {}
         CoreSwitch::WarnMovingProfiles => bc_safe::set_warn_moving_profiles(on),
         CoreSwitch::AdBlocking => bc_safe::set_ad_blocking(on),
         CoreSwitch::HideCookieNotices => {}
@@ -1262,6 +1276,7 @@ fn run(effect: Effect, services: &Services, cx: &mut App) {
         Effect::Core(CoreSwitch::HideCookieNotices, on) => {
             services.app.set_cookie_notices_hidden(on)
         }
+        Effect::Core(CoreSwitch::RestorePinnedUrls, on) => services.app.set_restore_pinned_urls(on),
         Effect::Core(switch, on) => set_core(switch, on),
         Effect::ArchiveAfter(seconds) => bc_safe::set_archive_after(seconds),
         Effect::PageZoom(factor) => bc_safe::set_page_zoom(factor),

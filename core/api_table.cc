@@ -38,6 +38,8 @@ const bc_api* bc_get_api(uint32_t* size) {
       .set_cookie_notices_hidden = &bc_set_cookie_notices_hidden,
       .agent_page_tools = &browser_core::api::AgentPageTools,
       .agent_use_page_tool = &browser_core::api::AgentUsePageTool,
+      .restore_pinned_urls = &browser_core::api::RestorePinnedUrls,
+      .set_restore_pinned_urls = &browser_core::api::SetRestorePinnedUrls,
   };
   if (size) {
     *size = sizeof(kApi);

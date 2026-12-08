@@ -398,6 +398,7 @@ prefs! {
     DefaultBrowser => (General, "Default browser", "Default browser", "External links open in your active Space or via Link Routing rules.", "make default"),
     SearchEngine => (General, "Default browser", "Search engine", "What the One Field searches with when you type words.", "search with"),
     Startup => (General, "Browsing", "When Woven opens", "Bring back your windows and tabs, or start with one clean window.", "startup restore windows launch"),
+    RestorePinnedUrls => (General, "Browsing", "Always restore pinned tabs", "Pinned tabs only: on a launch each one returns to the page it was pinned at. Favorites stay where you left them.", "pinned home launch startup reset url restore"),
     AskBeforeQuitting => (General, "Browsing", "Ask before quitting", "Confirm ⌘Q so a stray press doesn't close every window.", "quit"),
     PageZoom => (General, "Browsing", "Page zoom", "Default size for every page; sites you zoom keep their own.", "size scale"),
     ZoomedSites => (General, "Browsing", "Zoomed sites", "", "zoom size scale reset grants"),
@@ -534,6 +535,7 @@ pub struct Preferences {
     pub ask_where_to_save: bool,
     pub archive_after: ArchiveAfter,
     pub unload_idle_tabs: bool,
+    pub restore_pinned_urls: Option<bool>,
     pub page_zoom: PageZoom,
     pub ask_before_profile_move: bool,
     pub shield: bool,
@@ -584,6 +586,7 @@ impl Default for Preferences {
             ask_where_to_save: false,
             archive_after: ArchiveAfter::Hours12,
             unload_idle_tabs: true,
+            restore_pinned_urls: Some(false),
             page_zoom: PageZoom::P100,
             ask_before_profile_move: true,
             shield: true,
@@ -1069,6 +1072,7 @@ impl SettingsState {
             Pref::HideCookieNotices => {
                 self.prefs.shield && self.prefs.hide_cookie_notices.is_some()
             }
+            Pref::RestorePinnedUrls => self.prefs.restore_pinned_urls.is_some(),
             _ => SiteList::of(pref).is_none_or(|list| !self.listed_sites(list).is_empty()),
         }
     }
@@ -1095,6 +1099,7 @@ impl SettingsState {
             Pref::AskBeforeQuitting => p.ask_before_quitting,
             Pref::AskWhereToSave => p.ask_where_to_save,
             Pref::UnloadIdleTabs => p.unload_idle_tabs,
+            Pref::RestorePinnedUrls => p.restore_pinned_urls?,
             Pref::AskBeforeProfileMove => p.ask_before_profile_move,
             Pref::Shield => p.shield,
             Pref::HideCookieNotices => p.hide_cookie_notices?,
@@ -1135,6 +1140,7 @@ impl SettingsState {
             Pref::AskBeforeQuitting => &mut p.ask_before_quitting,
             Pref::AskWhereToSave => &mut p.ask_where_to_save,
             Pref::UnloadIdleTabs => &mut p.unload_idle_tabs,
+            Pref::RestorePinnedUrls => p.restore_pinned_urls.as_mut()?,
             Pref::AskBeforeProfileMove => &mut p.ask_before_profile_move,
             Pref::Shield => &mut p.shield,
             Pref::HideCookieNotices => p.hide_cookie_notices.as_mut()?,
@@ -3344,6 +3350,66 @@ mod tests {
         assert_eq!(state.toggle(Pref::HideCookieNotices), None);
         state.search("cookie notices");
         assert_eq!(state.results(), Some(vec![]));
+    }
+
+    #[test]
+    fn always_restore_pinned_tabs_is_off_by_default_and_toggles_in_browsing() {
+        let mut state = state();
+        assert_eq!(state.prefs.restore_pinned_urls, Some(false));
+        assert_eq!(state.get(Pref::RestorePinnedUrls), Control::Switch(false));
+        assert_eq!(Pref::RestorePinnedUrls.room(), SettingsRoom::General);
+        let browsing = state.prefs_in(SettingsRoom::General, "Browsing");
+        let startup = browsing
+            .iter()
+            .position(|pref| *pref == Pref::Startup)
+            .unwrap();
+        assert_eq!(browsing.get(startup + 1), Some(&Pref::RestorePinnedUrls));
+        assert_eq!(
+            state.toggle(Pref::RestorePinnedUrls),
+            Some(Change::Pref(Pref::RestorePinnedUrls))
+        );
+        assert_eq!(state.prefs.restore_pinned_urls, Some(true));
+        assert_eq!(state.get(Pref::RestorePinnedUrls), Control::Switch(true));
+    }
+
+    #[test]
+    fn always_restore_pinned_tabs_says_favorites_are_left_alone() {
+        let cue = Pref::RestorePinnedUrls.cue().unwrap();
+        assert!(cue.starts_with("Pinned tabs only"), "{cue}");
+        assert!(cue.contains("Favorites stay"), "{cue}");
+    }
+
+    #[test]
+    fn search_finds_always_restore_pinned_tabs_by_its_words() {
+        for words in ["pinned", "restore", "launch", "home", "always restore"] {
+            let mut state = state();
+            state.search(words);
+            let found = state.results().unwrap_or_default();
+            assert!(
+                found.contains(&Pref::RestorePinnedUrls),
+                "{words}: {found:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn always_restore_pinned_tabs_row_leaves_on_an_engine_without_it() {
+        let mut state = state();
+        state.prefs.restore_pinned_urls = None;
+        assert!(!state.shown(Pref::RestorePinnedUrls));
+        assert_eq!(state.toggle(Pref::RestorePinnedUrls), None);
+        assert!(
+            !state
+                .prefs_in(SettingsRoom::General, "Browsing")
+                .contains(&Pref::RestorePinnedUrls)
+        );
+        state.search("pinned home launch");
+        assert!(
+            !state
+                .results()
+                .unwrap_or_default()
+                .contains(&Pref::RestorePinnedUrls)
+        );
     }
 
     #[test]
