@@ -17190,6 +17190,8 @@ mod folders;
 #[cfg(unix)]
 pub(crate) mod handed;
 mod holds;
+#[cfg(unix)]
+mod hooks;
 mod in_profiles;
 mod in_use;
 mod installs;

@@ -8,6 +8,7 @@ pub use woven_agents::fence;
 mod file_calls;
 pub use woven_agents::files;
 pub mod folders;
+pub mod hooks;
 pub use held::HeldPage;
 pub use woven_agents::held;
 mod helpers;
@@ -577,6 +578,7 @@ pub struct Agents {
     script_event: u64,
     profiles: profiles::Profiles,
     own_downloads: HashMap<u64, (String, u64)>,
+    hooks: hooks::Hooks,
 }
 
 #[derive(Default)]
@@ -883,6 +885,7 @@ impl Agents {
             script_event: 0,
             profiles: Default::default(),
             own_downloads: HashMap::new(),
+            hooks: hooks::Hooks::default(),
         }
     }
 
@@ -1016,6 +1019,7 @@ impl Agents {
         self.sound = tasks.get("sound").and_then(Value::as_bool) == Some(true);
         let never = files::Never::here(Some(self.tasks_dir()));
         self.folders = folders::Folders::read(saved.get("folders"), &never);
+        self.hooks.read(saved.get("hooks"));
         let agents_on = saved.get("on").and_then(Value::as_bool).unwrap_or(false);
         let threads = saved.get("threads").and_then(Value::as_bool);
         let others = saved.get("other_apps").and_then(Value::as_bool);
@@ -2858,6 +2862,9 @@ impl Agents {
             .map_or((String::new(), 0, 0), |held| {
                 (held.agent.clone(), held.connection, held.call)
             });
+        if event == held::Event::HandOff {
+            self.hook(hooks::HookEvent::TabHanded, &agent, (connection, call), cx);
+        }
         self.held_lines(tab, event, life);
         let mut told = None;
         if actions.has(A::ANSWER) || actions.has(A::DROP) {
@@ -4839,6 +4846,7 @@ impl Agents {
             "notes": !self.notes_off,
             "profiles_off": self.profiles.saved(),
             "folders": self.folders.saved(),
+            "hooks": self.hooks.saved(),
         });
         if let Err(error) = clients::write_private(path, saved.to_string().as_bytes()) {
             log!("couldn't save the agents' settings: {error}");

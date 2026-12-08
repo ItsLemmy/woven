@@ -15,6 +15,7 @@ pub mod command;
 pub mod fence;
 pub mod files;
 pub mod held;
+pub mod hooks;
 pub mod install;
 pub mod keep;
 pub mod kept;

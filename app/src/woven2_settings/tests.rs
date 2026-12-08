@@ -902,3 +902,51 @@ fn my_filters_lists_each_rule_with_no_profile_name_and_is_gone_when_empty() {
     assert!(!state.shown(Pref::MyFilters), "no filters, no row");
     assert_eq!(state.ungrant(SiteList::Filters, 0), None);
 }
+
+#[test]
+fn a_hook_shows_whether_and_when_it_last_ran_and_routes_to_agents() {
+    use crate::agents::hooks::{Hook, HookEvent, Last};
+    let now = SystemTime::now();
+    let hook = |last, running| Hook {
+        id: 5,
+        event: HookEvent::TaskEnded,
+        command: "say done".into(),
+        last,
+        running,
+    };
+    let failed = Last::Failed(now - Duration::from_secs(120), "it exited with 3".into());
+    let rows = [
+        (hook(None, 0), NOT_RUN),
+        (hook(Some(Last::Ran(now)), 0), "Last ran just now"),
+        (
+            hook(Some(failed.clone()), 0),
+            "Failed 2 min ago: it exited with 3",
+        ),
+        (hook(Some(failed), 1), "Running…"),
+    ];
+    for (hook, status) in rows {
+        let row = hook_row(&hook, now);
+        assert_eq!(
+            (row.id, &*row.command, &*row.status),
+            (5, "say done", status)
+        );
+        assert_eq!(row.cue(), format!("A thread ends · {status}"));
+    }
+    let state = build_settings_snapshot(&live());
+    let event = HookEvent::TabHanded;
+    let command: Arc<str> = "say handed".into();
+    assert_eq!(
+        changed(
+            &state,
+            Change::AddHook {
+                event,
+                command: command.clone()
+            }
+        ),
+        Effect::Agents(AgentEdit::AddHook(event, command))
+    );
+    assert_eq!(
+        changed(&state, Change::RemoveHook(5)),
+        Effect::Agents(AgentEdit::RemoveHook(5))
+    );
+}
