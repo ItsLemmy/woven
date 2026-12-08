@@ -16,8 +16,9 @@ fn the_install_is_where_the_script_puts_it() {
     assert_eq!(install.share, home.join(".local/share"));
     assert_eq!(install.bin, home.join(".local/bin"));
     assert_eq!(install.app(), home.join(".local/share").join(PRODUCT));
-    let data = Install::at(Some("/data".into()), home);
-    assert_eq!(data.app(), Path::new("/data").join(PRODUCT));
+    let absolute = std::env::temp_dir().join("data");
+    let data = Install::at(Some(absolute.clone().into_os_string()), home);
+    assert_eq!(data.app(), absolute.join(PRODUCT));
     assert_eq!(
         Install::at(Some("relative".into()), home),
         install,
