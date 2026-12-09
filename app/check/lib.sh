@@ -773,17 +773,17 @@ settings_shows() {
   fail "$2: $(since | grep '^browser: ui2 state' | tail -1)"
 }
 # Opens Settings from the menu and shows its room $1 (a probe id's end, such as privacypasswords)
-# named $2; a room Settings already shows stays ($3: the failure's words for Settings).
+# named $2.
 settings_open() {
   send menu Settings…
-  settings_on_general "${3:-Settings… didn't show Settings}"
+  settings_on_general "Settings… didn't show Settings"
   [ "$1" = general ] || settings_room "$1" "$2" "a click on $2 didn't show its room"
 }
 # Waits for Settings' search to hold the text $1 ($2: the failure's words).
 settings_typed() {
   for _ in $(seq 50); do
     send state
-    logged "\"settings_typing\":{[^}]*\"text\":\"$1\"" && return 0
+    logged '"settings_typing":{[^}]*"text":"'"$1"'"' && return 0
     sleep 0.1
   done
   fail "$2: $(since | grep '^browser: ui2 state' | tail -1)"
