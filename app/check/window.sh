@@ -286,7 +286,7 @@ for scheme in light dark; do
   [ "$(grep '^browser: page color ' "$log" | tail -1)" = "browser: page color $hex" ] ||
     fail "with View › Appearance › $item, the core wasn't given #$hex for a page not yet drawn"
   unpainted_seen="$unpainted_seen $scheme $seen,"
-  send key w cmd
+  send menu "Archive Tab"
   expect_tabs "$first" "$first" "after closing the tab of the page that hasn't come"
 done
 send menu "Appearance › Automatic"
