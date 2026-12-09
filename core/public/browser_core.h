@@ -560,6 +560,19 @@ typedef struct bc_sync_state {
 #define BC_SYNC_SETTINGS 0
 #define BC_SYNC_EXTENSIONS 1
 
+// Data the app keeps and syncs with its other devices through the core, which stores, encrypts
+// and sends each record as it does Chrome's own data but never reads it. |bytes| is a protobuf
+// message of the app's whose field 1 is |key|, a string other devices know the record by; NULL
+// |bytes| is a record deleted. The strings and bytes last only for the call.
+typedef struct bc_sync_record {
+  const char* key;
+  const uint8_t* bytes;
+  size_t size;
+} bc_sync_record;
+
+// The kinds of record, each its own sync data type.
+#define BC_SYNC_RECORDS_SETTINGS 0
+
 typedef struct bc_sync_pairing {
   const char* id;
   const char* name;
@@ -805,19 +818,17 @@ typedef struct bc_held_page {
   bool captcha;
 } bc_held_page;
 
-// The Settings the core acts on or syncs with other devices. The app keeps them and their file:
-// it gives them with bc_set_settings before bc_main (or from bc_app_host) and again on each change,
-// and hears the core's own changes (a synced setting, a crash report offered, Widevine fetched,
-// the archive note dismissed, an ad-block list chosen) through bc_host.settings_changed. Strings
-// last only for the call; NULL is "not chosen".
+// The Settings the core acts on. The app keeps them and their file: it gives them with
+// bc_set_settings before bc_main (or from bc_app_host) and again on each change, and hears the
+// core's own changes (a crash report offered, Widevine fetched, the archive note dismissed, an
+// ad-block list chosen) through bc_host.settings_changed. Strings last only for the call; NULL is
+// "not chosen". The app syncs Settings itself, as BC_SYNC_RECORDS_SETTINGS.
 typedef struct bc_settings {
   double archive_after;
   double little_archive_after;
   bool archive_noted;
   bool little_windows;
-  bool warn_before_quitting;
   bool restore_windows;
-  bool warn_moving_profiles;
   bool unload_idle_tabs;
   bool ad_blocking;
   // Whether the ad blocker hides cookie notices with uBlock Origin's own cookie-notice lists,
@@ -830,17 +841,14 @@ typedef struct bc_settings {
   // When the newest crash report offered was made, in ms since the epoch.
   double crash_report_offered;
   bool relay_calls;
-  bool link_previews;
   bool system_engine;
   bool auto_picture_in_picture;
-  int hover_kinds;
   bool widevine;
   bool ask_where_to_save;
   double page_zoom;
   bool notification_prompts;
   // 0 follows the system, 1 is light, 2 dark.
   int appearance;
-  bool space_header;
   bool block_third_party_cookies;
   bool spell_check;
   // Accept-Language tags joined by commas.
@@ -1109,6 +1117,13 @@ typedef struct bc_host {
                             const char* password);
   // |blocked| is how many pop-ups the page's blocker holds; 0 once they're opened or gone.
   void (*tab_popups_blocked)(void* context, bc_id tab, size_t blocked);
+  // Records of |kind| (BC_SYNC_RECORDS_*) other devices put or deleted, or all of them as they are
+  // on the first sync; see bc_sync_record. On the main thread; the app may call bc_set_settings
+  // and bc_sync_records_put from it.
+  void (*sync_records_changed)(void* context,
+                               int kind,
+                               const bc_sync_record* records,
+                               size_t count);
 } bc_host;
 
 // Call it once, on the main thread; it runs the main run loop.
@@ -1649,6 +1664,12 @@ BC_EXPORT void bc_session_read(const bc_saved_session* session);
 // Gives the session to bc_host.session_write when it changed since it was last written, or
 // |even_unchanged|, unless a closed window keeps it as it was.
 BC_EXPORT void bc_session_save(bool even_unchanged);
+
+// Gives the app's records of |kind| (BC_SYNC_RECORDS_*) that are new, changed or deleted since it
+// last gave them; it may give all of them each time. A second after the last call, the core sends
+// other devices each that differs from what they have. Callable before bc_main; until the first
+// call, the core sends nothing of |kind|.
+BC_EXPORT void bc_sync_records_put(int kind, const bc_sync_record* records, size_t count);
 
 BC_EXPORT bool bc_archive_note(void);
 BC_EXPORT void bc_dismiss_archive_note(void);

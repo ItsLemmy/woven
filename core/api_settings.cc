@@ -24,7 +24,6 @@
 #include "browser_core/public/browser_core.h"
 #include "browser_core/session.h"
 #include "browser_core/settings_values.h"
-#include "browser_core/sync_settings.h"
 #include "browser_core/window.h"
 #include "build/build_config.h"
 #include "chrome/browser/devtools/devtools_window.h"
@@ -59,9 +58,7 @@ Settings FromC(const bc_settings& in) {
   }
   out.archive_noted = in.archive_noted;
   out.little_windows = in.little_windows;
-  out.warn_before_quitting = in.warn_before_quitting;
   out.restore_windows = in.restore_windows;
-  out.warn_moving_profiles = in.warn_moving_profiles;
   out.unload_idle_tabs = in.unload_idle_tabs;
   out.ad_blocking = in.ad_blocking;
   out.cookie_notices_hidden = in.cookie_notices_hidden;
@@ -80,10 +77,8 @@ Settings FromC(const bc_settings& in) {
   out.send_crash_reports = in.send_crash_reports;
   out.crash_report_offered = in.crash_report_offered;
   out.relay_calls = in.relay_calls;
-  out.link_previews = in.link_previews;
   out.system_engine = in.system_engine;
   out.auto_picture_in_picture = in.auto_picture_in_picture;
-  out.hover_kinds = in.hover_kinds;
   out.widevine = in.widevine;
   out.ask_where_to_save = in.ask_where_to_save;
   if (in.page_zoom > 0) {
@@ -93,7 +88,6 @@ Settings FromC(const bc_settings& in) {
   if (in.appearance >= 0 && in.appearance <= 2) {
     out.appearance = in.appearance;
   }
-  out.space_header = in.space_header;
   out.values.block_third_party_cookies = in.block_third_party_cookies;
   out.values.spell_check = in.spell_check;
   out.values.languages =
@@ -115,9 +109,7 @@ void SettingsChanged() {
       .little_archive_after = now.little_archive_after.InSecondsF(),
       .archive_noted = now.archive_noted,
       .little_windows = now.little_windows,
-      .warn_before_quitting = now.warn_before_quitting,
       .restore_windows = now.restore_windows,
-      .warn_moving_profiles = now.warn_moving_profiles,
       .unload_idle_tabs = now.unload_idle_tabs,
       .ad_blocking = now.ad_blocking,
       .cookie_notices_hidden = now.cookie_notices_hidden,
@@ -126,16 +118,13 @@ void SettingsChanged() {
       .send_crash_reports = now.send_crash_reports,
       .crash_report_offered = now.crash_report_offered,
       .relay_calls = now.relay_calls,
-      .link_previews = now.link_previews,
       .system_engine = now.system_engine,
       .auto_picture_in_picture = now.auto_picture_in_picture,
-      .hover_kinds = now.hover_kinds,
       .widevine = now.widevine,
       .ask_where_to_save = now.ask_where_to_save,
       .page_zoom = now.page_zoom,
       .notification_prompts = now.notification_prompts,
       .appearance = now.appearance,
-      .space_header = now.space_header,
       .block_third_party_cookies = now.values.block_third_party_cookies,
       .spell_check = now.values.spell_check,
       .languages = now.values.languages ? now.values.languages->c_str() : nullptr,
@@ -144,7 +133,6 @@ void SettingsChanged() {
   if (Host().settings_changed) {
     Host().settings_changed(Host().context, &settings);
   }
-  sync_settings::Changed();
 }
 
 }

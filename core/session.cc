@@ -40,7 +40,6 @@
 #include "browser_core/profiles.h"
 #include "browser_core/session_keep_rule.h"
 #include "browser_core/space.h"
-#include "browser_core/sync_settings.h"
 #include "browser_core/sync_spaces.h"
 #include "browser_core/system_engine.h"
 #include "browser_core/tab.h"
@@ -1009,7 +1008,6 @@ class Saver {
     ApplyAppearance();
     ArchiveDefaultRead();
     g_settings_applied = true;
-    sync_settings::Read();
     std::set<std::string> now;
     std::set<std::string> later;
     if (saved) {
@@ -1089,7 +1087,6 @@ void SessionChanged() {
     // come back with the next window: other devices are not told of that.
     sync_spaces::Changed();
   }
-  sync_settings::Changed();
 }
 
 void KeepSession() {
@@ -1188,7 +1185,6 @@ void UseSettings(Settings next) {
       ApplyEveryday(which);
     }
   }
-  sync_settings::Changed();
 }
 
 void ApplyAppearance() {

@@ -2,6 +2,8 @@ use std::collections::BTreeMap;
 
 use serde_json::{Map, Value, json};
 
+pub mod sync;
+
 pub const FILE: &str = "Settings.json";
 pub const SPACES_FILE: &str = "Spaces.json";
 
