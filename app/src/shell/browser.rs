@@ -346,6 +346,13 @@ pub trait Browser {
     fn focus_page(&self, cx: &mut App);
     fn focus_page_end(&self, last: bool, cx: &mut App);
     fn lay_out_page(&self, frame: Bounds<Pixels>, radius: f32, cx: &mut App);
+    fn lay_out_page_input(
+        &self,
+        _pages: &[Bounds<Pixels>],
+        _viewport: Size<Pixels>,
+        _cx: &mut App,
+    ) {
+    }
     fn set_agent_page_size(&self, size: Size<Pixels>, cx: &mut App);
     fn set_focus_color(&self, color: u32, cx: &mut App);
     fn set_page_color(&self, color: u32, cx: &mut App);

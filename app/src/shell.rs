@@ -980,6 +980,7 @@ pub struct Shell {
     viewport: Size<Pixels>,
     scale: f32,
     page_laid: Option<(Bounds<Pixels>, f32)>,
+    page_input_laid: Option<(Size<Pixels>, Vec<Bounds<Pixels>>)>,
     agent_page_sized: Option<Size<Pixels>>,
     page_moving_told: bool,
     adding_pane: Option<u64>,
@@ -1254,6 +1255,7 @@ impl Shell {
             viewport: Size::default(),
             scale: 1.,
             page_laid: None,
+            page_input_laid: None,
             agent_page_sized: None,
             page_moving_told: false,
             adding_pane: None,
@@ -1726,6 +1728,18 @@ impl Shell {
             self.show_link(cx);
         }
         self.lay_out_side_panel(cx);
+        self.lay_out_page_input(cx);
+    }
+
+    fn lay_out_page_input(&mut self, cx: &mut Context<Self>) {
+        let mut pages: Vec<_> = (self.shown_pages().into_iter())
+            .map(|(_, frame)| frame)
+            .collect();
+        pages.extend(self.side_panel_page(self.viewport));
+        if self.page_input_laid.as_ref() != Some(&(self.viewport, pages.clone())) {
+            self.browser.lay_out_page_input(&pages, self.viewport, cx);
+            self.page_input_laid = Some((self.viewport, pages));
+        }
     }
 
     pub fn selected(&self) -> u64 {

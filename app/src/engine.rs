@@ -1337,6 +1337,12 @@ impl Browser for Engine {
         set_page_frame(self.window, (frame, radius));
     }
 
+    #[cfg(target_os = "linux")]
+    fn lay_out_page_input(&self, pages: &[Bounds<Pixels>], viewport: Size<Pixels>, _: &mut App) {
+        let areas = browser::page_input::outside(viewport, pages);
+        gpui_linux::set_embedded_pointer(self.ui_view, areas.as_deref());
+    }
+
     fn set_agent_page_size(&self, size: Size<Pixels>, _: &mut App) {
         bc_safe::window_set_agent_page_size(
             self.window,
