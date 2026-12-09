@@ -1,8 +1,3 @@
-//! Every import reader reads files another program wrote, and on a bad day files
-//! something else wrote. These feed each reader hostile, corrupt and oversized input
-//! and hold it to three promises: it never panics or overflows its stack, it only
-//! hands on pages that open as web pages, and it leaves the source profile as it found it.
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -26,8 +21,6 @@ fn fixture(path: &str) -> String {
     fs::read_to_string(here().join(path)).unwrap()
 }
 
-/// Runs `work` on a thread with a small stack, so a reader that recurses
-/// per level of nesting overflows here rather than only on some user's file.
 fn quietly<T: Send + 'static>(what: &str, work: impl FnOnce() -> T + Send + 'static) -> T {
     std::thread::Builder::new()
         .name(what.into())
@@ -205,8 +198,6 @@ fn replace_all(value: &Value, with: &dyn Fn(&Value) -> Option<Value>) -> Value {
     }
 }
 
-/// Mutations of a valid document: every string, then every number, set to
-/// each hostile value; and each leaf in turn nulled, emptied or removed.
 fn mutations(valid: &Value) -> Vec<Value> {
     let mut all = Vec::new();
     for string in hostile_strings() {
@@ -975,8 +966,6 @@ fn all_kinds() -> Vec<Kind> {
     ]
 }
 
-/// Every family's reader end to end over a profile whose every file is `file`,
-/// checking the profile's bytes afterwards.
 fn read_profiles_of(file: &[u8], tag: &str) {
     let scratch = Scratch::new(tag);
     let root = &scratch.0;
