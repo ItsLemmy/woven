@@ -57,7 +57,7 @@ TEST(WithheldFieldsTest, WhatTheAgentSees) {
   EXPECT_EQ(SeenOf(copied), Seen::kFilled);
 
   FieldFacts fixed = Holding(u"Order 1234");
-  fixed.fixed = true;
+  fixed.pristine = true;
   EXPECT_FALSE(Withheld(fixed));
   EXPECT_EQ(SeenOf(fixed), Seen::kValue);
 
@@ -71,7 +71,7 @@ TEST(WithheldFieldsTest, WhatTheAgentSees) {
   shown_password.secret = true;
   shown_password.typed = u"hunter2";
   shown_password.markup = u"hunter2";
-  shown_password.fixed = true;
+  shown_password.pristine = true;
   EXPECT_TRUE(Withheld(shown_password));
   EXPECT_EQ(SeenOf(shown_password), Seen::kFilled);
   shown_password.value = u"hunter3";
@@ -87,6 +87,37 @@ TEST(WithheldFieldsTest, WhatTheAgentSees) {
 
   EXPECT_FALSE(Withheld(Holding(u"")));
   EXPECT_EQ(SeenOf(Holding(u"")), Seen::kEmpty);
+}
+
+TEST(WithheldFieldsTest, AFieldsOwnDefaultShowsOnlyWhileUntouched) {
+  FieldFacts page_default = Holding(u"Order 1234");
+  page_default.pristine = true;
+  EXPECT_EQ(SeenOf(page_default), Seen::kValue);
+  EXPECT_FALSE(Withheld(page_default));
+  EXPECT_TRUE(CouldShow(page_default));
+
+  // Filled since the page gave it (by the user, a script, or the agent's own edit that differs).
+  FieldFacts touched = Holding(u"ada@example.com");
+  EXPECT_EQ(SeenOf(touched), Seen::kFilled);
+  touched.typed = u"ada";
+  EXPECT_EQ(SeenOf(touched), Seen::kChanged);
+
+  // Autofill, a password, or a secret autocomplete never show, even if reported untouched.
+  FieldFacts autofilled = page_default;
+  autofilled.autofilled = true;
+  EXPECT_EQ(SeenOf(autofilled), Seen::kFilled);
+  EXPECT_FALSE(CouldShow(autofilled));
+  FieldFacts password = page_default;
+  password.secret = true;
+  password.kind = SecretKind::kOther;
+  EXPECT_EQ(SeenOf(password), Seen::kFilled);
+  EXPECT_TRUE(Withheld(password));
+  EXPECT_FALSE(CouldShow(password));
+
+  // An empty default is empty, not filled.
+  FieldFacts empty = page_default;
+  empty.value.clear();
+  EXPECT_EQ(SeenOf(empty), Seen::kEmpty);
 }
 
 TEST(WithheldFieldsTest, AFieldsKindIsItsMarkups) {
@@ -172,7 +203,7 @@ TEST(WithheldFieldsTest, OnlyAFieldThatMayShowIsDescribed) {
   FieldFacts typed = Holding(u"Ada");
   typed.typed = u"Ada";
   FieldFacts fixed = Holding(u"Order 1234");
-  fixed.fixed = true;
+  fixed.pristine = true;
   FieldFacts select = Holding(u"Netherlands");
   select.select = true;
   for (const FieldFacts& field : {typed, fixed, select}) {
@@ -213,7 +244,7 @@ TEST(WithheldFieldsTest, PointsPictureHatchesEveryValue) {
   page_default.select = true;
   page_default.markup = u"Netherlands";
   FieldFacts fixed = Holding(u"Order 1234");
-  fixed.fixed = true;
+  fixed.pristine = true;
   FieldFacts typed = Holding(u"Ada");
   typed.typed = u"Ada";
   for (const FieldFacts& field : {page_default, fixed, typed}) {
@@ -334,7 +365,7 @@ std::vector<FieldFacts> EveryField() {
                             .secret = (flags & 1) != 0,
                             .kind = (flags & 1) ? SecretKind::kOther : SecretKind::kNone,
                             .autofilled = (flags & 2) != 0,
-                            .fixed = (flags & 4) != 0,
+                            .pristine = (flags & 4) != 0,
                             .select = (flags & 8) != 0,
                             .markup = markup,
                             .typed = typed});
@@ -349,7 +380,7 @@ TEST(WithheldFieldsTest, OnlyAValueFromTheAgentOrThePageIsEverShown) {
   for (const FieldFacts& field : EveryField()) {
     const Seen seen = SeenOf(field);
     const bool from_agent = field.typed == field.value;
-    const bool from_page = field.fixed || (field.select && field.markup == field.value);
+    const bool from_page = field.pristine || (field.select && field.markup == field.value);
     EXPECT_EQ(seen == Seen::kValue,
               !field.value.empty() && !field.secret && !field.autofilled &&
                   (from_agent || from_page));

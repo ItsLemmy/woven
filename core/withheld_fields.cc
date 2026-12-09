@@ -30,7 +30,7 @@ Seen SeenOf(const FieldFacts& field) {
   if (field.secret || field.autofilled) {
     return Seen::kFilled;
   }
-  if ((field.typed && *field.typed == field.value) || field.fixed ||
+  if ((field.typed && *field.typed == field.value) || field.pristine ||
       (field.select && field.markup == field.value)) {
     return Seen::kValue;
   }
@@ -39,7 +39,7 @@ Seen SeenOf(const FieldFacts& field) {
 
 bool CouldShow(const FieldFacts& field) {
   return !field.value.empty() && !field.secret && !field.autofilled &&
-         (field.typed || field.fixed || field.select);
+         (field.typed || field.pristine || field.select);
 }
 
 bool Described(const FieldFacts& field) {

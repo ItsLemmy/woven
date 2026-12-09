@@ -2996,8 +2996,8 @@ addEventListener('message', event => event.data == 'extension changed' && (docum
   seen_line Changed '(filled, not as you typed it)'
   seen_line 'Extension changed' '(filled, not as you typed it)'
   seen_line Filled '(filled)'
-  seen_line Default '(filled)'
-  seen_line Fixed '(read-only) (holds "██████")'
+  seen_line Default '(holds "██████")'
+  seen_line Fixed '(read-only) (filled)'
   seen_line Disabled '(disabled) (holds "██████")'
   seen_line 'Shown password' '(filled)'
   seen_line 'Toggled back' '(filled)'
@@ -3007,7 +3007,7 @@ addEventListener('message', event => event.data == 'extension changed' && (docum
   seen_line Note '(filled)'
   seen_line Copied '(filled)'
   seen_line 'Copied note' '(filled)'
-  seen_line 'Frame default' '(filled)'
+  seen_line 'Frame default' '(holds "██████")'
   seen_line 'Frame filled' '(filled)'
   seen_line Below '(filled)'
   seen_line 'Moved select' '(filled) (options: "First", "Second")'
@@ -3053,8 +3053,8 @@ PY
   see_field Typed 3 4 21 12 shown
   see_field Changed 27 4 45 12 withheld
   see_field Filled 51 4 69 12 withheld
-  see_field Default 75 4 93 12 withheld
-  see_field Fixed 3 22 21 30 shown
+  see_field Default 75 4 93 12 shown
+  see_field Fixed 3 22 21 30 withheld
   see_field "Shown password" 27 22 45 30 withheld
   see_field Card 51 22 69 30 withheld
   see_field "One-time code" 3 34 21 37 withheld
@@ -3066,7 +3066,7 @@ PY
   see_field Copied 3 72 21 74 withheld
   see_field "Copied note" 27 72 45 74 withheld
   see_field "Default select" 51 72 65 74 shown
-  see_field "Frame default" 6 44 28 54 withheld
+  see_field "Frame default" 6 44 28 54 shown
   see_field "Frame filled" 36 44 58 54 withheld
   see_field Below 3 95 21 99 withheld
   see_field "Extension frame over the page" 41 77 64 90 withheld

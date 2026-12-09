@@ -2479,7 +2479,7 @@ void AgentPage::ReadFields(std::unique_ptr<Withholding> withholding, size_t next
                facts.value = base::UTF8ToUTF16(*value);
                facts.secret = Has(*dict, "wasPassword");
                facts.autofilled = Has(*dict, "autofilled");
-               facts.fixed = IsDisabled(node) || Has(*dict, "readonly");
+               facts.pristine = Has(*dict, "pristine");
                facts.select = IsRole(*dict, "combobox");
                if (const auto typed = page->typed_.find(element); typed != page->typed_.end()) {
                  facts.typed = typed->second;
@@ -3053,7 +3053,7 @@ void AgentPage::CheckPasswords(base::ListValue nodes,
         facts.kind = secret->second;
       }
       facts.autofilled = Has(*dict, "autofilled");
-      facts.fixed = IsDisabled(node) || Has(*dict, "readonly");
+      facts.pristine = Has(*dict, "pristine");
       facts.select = IsRole(*dict, "combobox");
       if (const auto typed = typed_.find(*element); typed != typed_.end()) {
         facts.typed = typed->second;
