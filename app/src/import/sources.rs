@@ -86,7 +86,15 @@ pub const BROWSERS: &[Browser] = &[
     Browser {
         name: "Dia",
         family: Chromium,
-        paths: &[(Mac, Support, "Dia/User Data")],
+        paths: &[
+            (Mac, Support, "Dia/User Data"),
+            (
+                Windows,
+                Store,
+                "TheBrowserCompany.Dia*/LocalCache/Local/Dia/User Data",
+            ),
+            (Windows, Local, "Dia/User Data"),
+        ],
     },
     Browser {
         name: "Ardia",

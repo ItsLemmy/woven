@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use super::found::Found;
+use super::found::{Found, Note};
 use super::read::ReadError;
 use super::sources::Source;
 use super::{arc, ardia, dia, ilo, zen};
@@ -28,5 +28,13 @@ pub fn read(source: &Source) -> Result<Option<Found>, ReadError> {
         "Ardia" => ardia::read(source),
         "ilo" => ilo::read(source),
         _ => Ok(None),
+    }
+}
+
+pub fn note(source: &Source) -> Option<Note> {
+    match source.browser.name {
+        "Dia" => dia::note(source),
+        "Zen" => zen::note(source),
+        _ => None,
     }
 }
