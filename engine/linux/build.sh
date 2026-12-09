@@ -12,4 +12,4 @@ sccache_build_env "$out/args.gn"
 export PYTHON_CPU_COUNT=2 RUSTC_BOOTSTRAP=1
 export RUSTFLAGS="${RUSTFLAGS:-} -Clink-args=-Wl,-z,origin -Clink-args=-Wl,-rpath,\$ORIGIN/../lib"
 jobs=${BUILD_JOBS:-$(($(awk '/^MemTotal:/ { print $2 }' /proc/meminfo) / (3 << 20)))}
-exec ninja -C "$out" -j "$jobs" "${targets[@]}"
+engine_build "$out" "$jobs" "${targets[@]}"

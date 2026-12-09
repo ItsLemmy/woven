@@ -8,4 +8,4 @@ ninja -C "$out" build.ninja >/dev/null
 sccache_build_env "$out/args.gn"
 export PYTHON_CPU_COUNT=2
 jobs=${BUILD_JOBS:-$(($(awk '/^MemTotal:/ { print $2 }' /proc/meminfo) / (3 << 20)))}
-exec ninja -C "$out" -j "$jobs" chrome
+engine_build "$out" "$jobs" chrome

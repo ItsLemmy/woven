@@ -10,6 +10,8 @@ fail() {
   exit 1
 }
 
+grep -qx 'is_component_build=true' "$out/args.gn" &&
+  fail "this is a component build (ENGINE_COMPONENT=1), which has no one chrome.dll to ship"
 nm=$src/third_party/llvm-build/Release+Asserts/bin/llvm-nm
 symbols=$("$nm" "$out/chrome.dll.lib")
 grep -qE '(^| )bc_main$' <<<"$symbols" ||
