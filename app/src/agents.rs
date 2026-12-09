@@ -41,6 +41,7 @@ pub use woven_agents::tier;
 mod tool;
 pub use woven_agents::tools;
 pub use woven_agents::turns;
+pub mod vaults;
 pub use woven_agents::wall;
 mod your_tabs;
 
@@ -1059,7 +1060,9 @@ impl Agents {
         self.switches
             .page_tools
             .store(page_tools != Some(false), SeqCst);
-        self.saved_logins = saved_logins::SavedLogins::read(saved.get("saved_logins"));
+        let saved_logins =
+            saved_logins::SavedLogins::read(saved.get("saved_logins"), saved.get("sign_in_vaults"));
+        self.saved_logins = saved_logins.keeping(&self.saved_logins);
         self.scripts = saved
             .get("scripts")
             .and_then(Value::as_bool)
@@ -3911,7 +3914,7 @@ impl Agents {
             return self.file_field_described(act, text, error, cx);
         }
         if let Some(signing) = self.signing_in(request) {
-            return self.signed_in(signing, error.is_none(), cx);
+            return self.signed_in(signing, error, cx);
         }
         if let Some(pointing) = self.in_flight.pointing.remove(&request) {
             return self.pointed(pointing, text, error, cx);
@@ -4899,6 +4902,7 @@ impl Agents {
             "folders": self.folders.saved(),
             "hooks": self.hooks.saved(),
             "saved_logins": self.saved_logins.saved(),
+            "sign_in_vaults": self.saved_logins.vaults_saved(),
         });
         if let Err(error) = clients::write_private(path, saved.to_string().as_bytes()) {
             log!("couldn't save the agents' settings: {error}");
@@ -4947,6 +4951,7 @@ pub enum Failure {
     NoOption,
     NotSecure,
     WentOnNotSecure,
+    NoSavedLogin,
 }
 
 impl Failure {

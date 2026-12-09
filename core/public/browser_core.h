@@ -319,6 +319,9 @@ typedef enum bc_agent_failure {
   BC_AGENT_FAILURE_NOT_SECURE = 11,
   BC_AGENT_FAILURE_WENT_ON_NOT_SECURE = 12,
   BC_AGENT_FAILURE_NOT_SIGNED_IN = 13,
+  // A BC_AGENT_PAGE_SIGN_IN with no |text| found the form but no saved login for the page, so the
+  // host may sign in from another source the user turned on. Nothing was filled.
+  BC_AGENT_FAILURE_NO_SAVED_LOGIN = 14,
 } bc_agent_failure;
 
 typedef struct bc_agent_activity {
@@ -1149,7 +1152,10 @@ BC_EXPORT size_t bc_agent_page_log(const char* agent,
 // The browser signs in on the page with the profile's one saved login for its exact https origin:
 // |element| is the main frame's password field. It fills, submits and answers as an action does;
 // once the page settles, a filled field still in the page is emptied and the answer is
-// BC_AGENT_FAILURE_NOT_SIGNED_IN. What it filled is never in an answer.
+// BC_AGENT_FAILURE_NOT_SIGNED_IN. What it filled is never in an answer. With no saved login for the
+// page, it answers BC_AGENT_FAILURE_NO_SAVED_LOGIN. A non-empty |text| is the login itself, as
+// "username\npassword", that the host got from a password manager the user turned on; the browser
+// fills it as it would a saved one and forgets it.
 #define BC_AGENT_PAGE_SIGN_IN 19
 
 #define BC_SECRET_KIND_CARD 1

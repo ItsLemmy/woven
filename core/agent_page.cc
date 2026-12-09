@@ -4144,17 +4144,24 @@ void AgentPage::FileField() {
 
 void AgentPage::SignIn() {
   if (!job_->element || SlotOfElement(job_->element)) {
+    std::fill(job_->text.begin(), job_->text.end(), '\0');
     FailSignIn();
     return;
   }
-  FillSignIn(&GetWebContents(), NodeOfElement(job_->element),
+  FillSignIn(&GetWebContents(), NodeOfElement(job_->element), std::exchange(job_->text, {}),
              base::BindOnce(
-                 [](base::WeakPtr<AgentPage> page, uint64_t request, std::vector<int64_t> filled) {
+                 [](base::WeakPtr<AgentPage> page, uint64_t request, std::vector<int64_t> filled,
+                    bool no_login) {
                    if (!page) {
                      return;
                    }
                    if (!page->job_ || page->job_->request != request) {
                      EmptySignIn(&page->GetWebContents(), std::move(filled), base::DoNothing());
+                     return;
+                   }
+                   if (no_login) {
+                     page->Fail("The profile has no saved login for this page.",
+                                BC_AGENT_FAILURE_NO_SAVED_LOGIN);
                      return;
                    }
                    if (filled.empty()) {

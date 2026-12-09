@@ -3,6 +3,7 @@ use std::time::Duration;
 use gpui::SharedString;
 
 use super::*;
+use woven_ui::settings::Control;
 
 fn spaces() -> Vec<LiveSpace> {
     vec![
@@ -28,6 +29,9 @@ fn profiles() -> Vec<LiveProfile> {
             save_addresses: false,
             save_payments: false,
             saved_logins: false,
+            sign_in_one_password: false,
+            sign_in_bitwarden: false,
+            bitwarden_unlock: Some(false),
             blocked: Vec::new(),
             sensitive: Vec::new(),
             lists: SiteLists::default(),
@@ -265,6 +269,7 @@ fn every_pref_routes_somewhere_real() {
             Pref::AddLinkRule,
             Pref::Hooks,
             Pref::AddHook,
+            Pref::BitwardenUnlock,
             Pref::ZoomedSites,
             Pref::AppOpens,
             Pref::EngineSites,
@@ -396,6 +401,69 @@ fn saved_logins_for_agents_are_one_profiles_switch() {
         on: false,
     };
     assert_eq!(changed(&shown, change), Effect::Agents(off));
+}
+
+#[test]
+fn password_managers_for_agents_are_off_and_one_profiles_switch_each() {
+    let mut state = build_settings_snapshot(&live());
+    assert!(!state.scope().prefs.sign_in_one_password);
+    assert!(!state.scope().prefs.sign_in_bitwarden);
+    assert!(
+        !state.shown(Pref::BitwardenUnlock),
+        "asked before Bitwarden is on"
+    );
+    let change = state.toggle(Pref::SignInOnePassword).expect("a switch");
+    let on = AgentEdit::SignInVault {
+        profile: "Work".into(),
+        vault: Vault::OnePassword,
+        on: true,
+    };
+    assert_eq!(changed(&state, change), Effect::Agents(on));
+    let change = state.toggle(Pref::SignInBitwarden).expect("a switch");
+    let on = AgentEdit::SignInVault {
+        profile: "Work".into(),
+        vault: Vault::Bitwarden,
+        on: true,
+    };
+    assert_eq!(changed(&state, change), Effect::Agents(on));
+    assert!(state.shown(Pref::BitwardenUnlock));
+}
+
+#[test]
+fn the_bitwarden_master_password_goes_to_the_keychain_and_is_never_printed() {
+    let mut profiles = profiles();
+    profiles[1].sign_in_bitwarden = true;
+    let mut state = build_settings_snapshot(&Live { profiles, ..live() });
+    assert_eq!(state.get(Pref::BitwardenUnlock), Control::Button("Set…"));
+    state.begin(Pref::BitwardenUnlock);
+    state.type_text("made-up-master-0001");
+    let change = state.commit().expect("a change");
+    assert!(!format!("{change:?}").contains("made-up-master-0001"));
+    let effect = changed(&state, change);
+    assert!(!format!("{effect:?}").contains("made-up-master-0001"));
+    let Effect::BitwardenUnlock(profile, password) = effect else {
+        panic!("{effect:?}");
+    };
+    assert_eq!(
+        (&*profile, password.as_str()),
+        ("Work", "made-up-master-0001")
+    );
+    assert_eq!(state.get(Pref::BitwardenUnlock), Control::Button("Change…"));
+    state.begin(Pref::BitwardenUnlock);
+    let Some(Change::BitwardenUnlock { password, .. }) = state.commit() else {
+        panic!("no change");
+    };
+    assert_eq!(password.as_str(), "", "empty forgets it");
+    assert_eq!(state.get(Pref::BitwardenUnlock), Control::Button("Set…"));
+}
+
+#[test]
+fn without_a_keychain_there_is_no_master_password_row() {
+    let mut profiles = profiles();
+    profiles[1].sign_in_bitwarden = true;
+    profiles[1].bitwarden_unlock = None;
+    let state = build_settings_snapshot(&Live { profiles, ..live() });
+    assert!(!state.shown(Pref::BitwardenUnlock));
 }
 
 #[test]

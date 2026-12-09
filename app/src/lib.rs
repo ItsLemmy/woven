@@ -161,6 +161,7 @@ pub mod tooltip;
 pub mod transparency;
 pub mod updates;
 pub mod usage;
+pub mod vault_unlock;
 pub mod widevine;
 pub mod window_frames;
 pub mod woven2_onboarding;

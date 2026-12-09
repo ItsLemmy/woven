@@ -17260,6 +17260,7 @@ mod saved_logins;
 #[cfg(unix)]
 mod searches;
 mod sensitive;
+mod sign_in_vaults;
 mod sign_ins;
 mod stale_refs;
 #[cfg(unix)]
