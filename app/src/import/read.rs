@@ -139,11 +139,12 @@ pub fn read(source: &Source, picked: &[Kind], now: SystemTime) -> Result<Found, 
         found.link_otherwise = sidebar.link_otherwise;
         found.profiles = sidebar.profiles;
         found.left_out = sidebar.left_out;
+        found.note = sidebar.note;
         if wants(Kind::Favorites) {
             found.favorites = sidebar.favorites;
         }
     }
-    found.note = super::sidebar::note(source);
+    found.note = found.note.or_else(|| super::sidebar::note(source));
     let name = source.browser.name;
     let since = now
         .checked_sub(Duration::from_secs(HISTORY_DAYS * 24 * 60 * 60))

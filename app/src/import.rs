@@ -6,6 +6,7 @@ mod arrival;
 mod bring;
 pub mod chromium;
 pub mod dia;
+mod dia_live;
 pub mod extensions;
 pub mod firefox;
 pub mod found;
