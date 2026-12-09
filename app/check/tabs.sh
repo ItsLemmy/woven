@@ -23,8 +23,9 @@ expect 'browser: idle tabs checked$' "showing a tab didn't check for tabs unseen
 await "browser: tab $signed without its page\$" || fail "the sign-in's tab, unseen 2 hours, kept its page"
 switch "3 cmd" "$signed"
 expect "browser: tab $signed has its page\$" "the sign-in's tab didn't get its page back once shown"
-expect "^browser: title $signed sign-in [a-z ]*, \(set\|drawn\)\$" \
-  "the sign-in's tab didn't draw its page once shown"
+# Only "drawn" is the reload: the page view that comes back first repeats its old "set" title.
+expect "^browser: title $signed sign-in [a-z ]*, drawn\$" \
+  "the sign-in's tab didn't draw its page once shown, or came back signed out and set its sign-in again"
 found=$(grep "^browser: title $signed sign-in " "$log" | tail -1)
 case "$found" in
   *"$all_kept, drawn") ;;

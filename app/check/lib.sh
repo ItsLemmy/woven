@@ -1041,8 +1041,10 @@ switch() {
   send key $1
   expect "^browser: selected $2 in " "key $1 didn't show tab $2 of \"$(today)\""
 }
+# The centre of Today's row $1 in the rail, newest on top: below the Space chip and New Tab, 34 px
+# a row, and inside the collapsed rail's 48 px so it holds at any width.
 row() {
-  echo "100 $((86 + 42 + 6 + 34 * ($1 + 1) + 17))"
+  echo "24 $((162 + 34 * $1 + 17))"
 }
 cpu() {
   if windows; then

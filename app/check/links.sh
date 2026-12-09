@@ -152,7 +152,7 @@ link_token=
 send window 2
 [ "$(tabs_loading "${site}?ext" "$sent")" = 0 ] ||
   fail "the same link again loaded in a tab of Chrome's own beside its Little ilo window"
-send key w cmd
+send menu "Archive Tab"
 await "^browser: window closed $little\$" || fail "⌘W didn't close the link's Little ilo window"
 printf '%s' '<title>sign-in</title><script>
 addEventListener("load", () => setTimeout(() => location = "/bounce?to=" +
@@ -187,12 +187,12 @@ expect "^browser: little window [0-9]* reopened [0-9]* as [0-9]*\$" \
 grep '^browser: little window [0-9]* reopened ' "$log" | tail -1 | grep -q " reopened $tab as " &&
   fail "⇧⌘T brought back the sign-in's callback page, whose code the browser keeps nowhere"
 send window "$(grep -c '^browser: window opened ' "$log")"
-send key w cmd
+send menu "Archive Tab"
 expect "^browser: window closed [0-9]*\$" "⌘W didn't close the reopened Little ilo window"
 sign_in_link "$provider/signin.html?error=denied"
 await "^browser: loaded $tab $callback?error=denied\$" || fail "the failed sign-in didn't come back to its callback"
 send window "$(grep -c '^browser: window opened ' "$log")"
-send key w cmd
+send menu "Archive Tab"
 expect "^browser: window closed $little\$" "⌘W didn't close the failed sign-in's Little ilo window"
 grep -q "^browser: little window $little \(sign-in done\|closed\)" "$log" &&
   fail "a failed sign-in's Little ilo window closed by itself: $(grep "^browser: little window $little " "$log" | tail -1)"
@@ -203,7 +203,7 @@ send type "$provider/signin.html?code=user"
 send key return
 await "^browser: loaded [0-9]* $callback?code=user\$" || fail "the user's sign-in page didn't reach its callback"
 user_sign_in=$(sed -n "s|^browser: loaded \([0-9]*\) $callback?code=user\$|\1|p" "$log" | tail -1)
-send key w cmd
+send menu "Archive Tab"
 expect "^browser: tab $user_sign_in closed\$" "⌘W didn't close the user's sign-in tab"
 [ "$(grep -c ' sign-in done$' "$log")" = 1 ] ||
   fail "a sign-in in a tab the user opened counted as done: $(grep ' sign-in done$' "$log" | tail -1)"
@@ -220,7 +220,7 @@ if windows; then
     via_msix=
     msix=1
     send window "$(grep -c '^browser: window opened ' "$log")"
-    send key w cmd
+    send menu "Archive Tab"
     await "^browser: window closed $little\$" || fail "⌘W didn't close the MSIX's link's Little ilo window"
   fi
 fi

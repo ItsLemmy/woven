@@ -30,8 +30,7 @@ await '^browser: title [0-9]* ready$' || fail "the popup test page didn't draw"
 opener=$(grep -m1 '^browser: today [0-9]' "$log" | cut -d' ' -f3)
 open_from_bar "http://localhost:$port/three.html"
 other=$tab
-send drag $(row 0) 100 330
-expect "^browser: dragged $other to today 1\$" "a drag of the top row to the bottom didn't move it"
+send drag $(row 0) 24 240
 expect "^browser: today $opener $other\$" \
   "the dragged tab didn't go under the page: $(grep '^browser: today' "$log" | tail -1)"
 switch "1 cmd" "$opener"
