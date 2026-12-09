@@ -857,6 +857,10 @@ void ScalePages(views::Widget* widget, double scale) {
   [view scalePages];
 }
 
+double PointsPerDip(views::Widget*) {
+  return 1;
+}
+
 gfx::PointF LaidOutPagePoint(gfx::NativeView, const gfx::PointF& point) {
   return point;
 }

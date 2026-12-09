@@ -14,6 +14,7 @@
 #include "browser_core/host.h"
 #include "browser_core/tab.h"
 #include "browser_core/tile.h"
+#include "browser_core/platform/window_views.h"
 #include "browser_core/window.h"
 #include "build/build_config.h"
 #include "chrome/app/chrome_command_ids.h"
@@ -23,6 +24,7 @@
 #include "content/public/browser/web_contents.h"
 #include "ui/base/models/menu_model.h"
 #include "ui/gfx/geometry/point.h"
+#include "ui/gfx/geometry/point_conversions.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/vector2d.h"
 #include "ui/gfx/text_utils.h"
@@ -132,9 +134,11 @@ std::unique_ptr<RenderViewContextMenuBase> PageMenu::Show(
   if (Current() && Current()->open_) {
     return nullptr;
   }
-  const gfx::Point point = view->GetViewBounds().origin() +
-                           gfx::Vector2d(menu->params().x, menu->params().y) -
-                           window->widget()->GetClientAreaBoundsInScreen().OffsetFromOrigin();
+  const gfx::Point dips = view->GetViewBounds().origin() +
+                          gfx::Vector2d(menu->params().x, menu->params().y) -
+                          window->widget()->GetClientAreaBoundsInScreen().OffsetFromOrigin();
+  const gfx::Point point =
+      gfx::ScaleToRoundedPoint(dips, platform::PointsPerDip(window->widget()));
   Current() = base::WrapUnique(new PageMenu(contents, std::move(menu)));
   Current()->Report(window->id(), point.x(), point.y());
   return nullptr;

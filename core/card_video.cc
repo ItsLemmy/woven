@@ -38,6 +38,7 @@
 #include "ui/compositor/layer_solid_color.h"
 #include "ui/compositor/layer_surface.h"
 #include "ui/gfx/geometry/rect.h"
+#include "ui/gfx/geometry/rect_conversions.h"
 #include "ui/gfx/geometry/rounded_corners_f.h"
 #include "ui/gfx/geometry/size.h"
 #include "ui/views/view.h"
@@ -118,7 +119,7 @@ class VideoWindow : public content::VideoOverlayWindow, public views::WidgetObse
       DropCard();
       MakeCard(browser);
     }
-    gfx::Rect bounds = ask->frame;
+    gfx::Rect bounds = gfx::ScaleToRoundedRect(ask->frame, 1 / platform::PointsPerDip(browser));
     bounds.Offset(browser->GetClientAreaBoundsInScreen().OffsetFromOrigin());
     card_->SetBounds(bounds);
     card_->GetContentsView()->layer()->SetRoundedCornerRadius(
