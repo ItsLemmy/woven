@@ -733,7 +733,9 @@ impl Edit {
                 if !known || was == profile {
                     return None;
                 }
-                shell.browser.set_space_profile(space, profile, cx);
+                if !shell.set_space_profile_or_tell(space, profile, cx) {
+                    return None;
+                }
                 Some(Edit::SpaceProfile {
                     space,
                     profile: was,

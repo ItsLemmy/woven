@@ -1228,8 +1228,8 @@ impl Browser for Engine {
         bc_safe::space_set_theme(space, theme);
     }
 
-    fn set_space_profile(&self, space: u64, profile: u64, _: &mut App) {
-        bc_safe::space_set_profile(space, profile);
+    fn set_space_profile(&self, space: u64, profile: u64, _: &mut App) -> bool {
+        bc_safe::space_set_profile(space, profile)
     }
 
     fn create_profile(&self, name: &str, _: &mut App) -> u64 {

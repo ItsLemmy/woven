@@ -141,6 +141,7 @@ pub(crate) struct Recorder {
     pub(super) told_choice: RefCell<Option<(String, crate::dialog::Choice)>>,
     pub(super) dialog_busy: Cell<bool>,
     pub(super) warn_profiles: Cell<bool>,
+    pub(super) keeps_spaces: Cell<bool>,
     pub(super) secure_connections: Cell<Option<bool>>,
     pub(super) refuses_secure_connections: Cell<bool>,
     pub(super) favorites_scope: Cell<super::FavoritesScope>,
@@ -1361,8 +1362,12 @@ impl Browser for Recorder {
         self.record(format!("space theme {space} {theme}"))
     }
 
-    fn set_space_profile(&self, space: u64, profile: u64, _: &mut App) {
+    fn set_space_profile(&self, space: u64, profile: u64, _: &mut App) -> bool {
+        if self.keeps_spaces.get() {
+            return false;
+        }
         self.edit(format!("space {space} profile {profile}"));
+        true
     }
 
     fn create_profile(&self, name: &str, _: &mut App) -> u64 {
