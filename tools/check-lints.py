@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import datetime
 import pathlib
 import re
 import shutil
@@ -832,6 +833,38 @@ def core_through_bc_safe():
     return found
 
 
+QUARANTINES = ("mac", "windows", "linux")
+UNTIL = re.compile(r"until=(\S*)")
+
+
+def expired_quarantine(today=None):
+    today = today or datetime.datetime.now(datetime.timezone.utc).date()
+    found = []
+    for os_name in QUARANTINES:
+        path = f"app/check/quarantine.{os_name}"
+        if not (ROOT / path).is_file():
+            continue
+        for n, line in enumerate(read(path).splitlines()):
+            fields = line.split(None, 3)
+            if len(fields) < 4 or line.lstrip().startswith("#"):
+                continue
+            until = UNTIL.fullmatch(fields[3].split()[0])
+            if not until:
+                continue
+            try:
+                day = datetime.date.fromisoformat(until.group(1))
+                if len(until.group(1)) != 10:
+                    raise ValueError
+            except ValueError:
+                found.append((path, n + 1, f"until= takes a day, YYYY-MM-DD, not "
+                              f'"{until.group(1)}"'))
+                continue
+            if day < today:
+                found.append((path, n + 1, f"{fields[0]} was quarantined until {day}: fix the "
+                              f"run, or move until= out with a reason on {fields[1]}"))
+    return found
+
+
 def main():
     found = (bare_sleeps() + quiet_after_send() + run_places() +
              openbox_takes() + dollar_before_choice() + drive_event_names() +
@@ -840,7 +873,7 @@ def main():
              mobile_desktop_triggers() + site_static_rules() + engine_patch_rules() +
              non_release_latest_false() + workflow_security_rules() +
              no_prose_comments() + primitives_boundaries() + cli_bins_stay_off_core() +
-             core_through_bc_safe())
+             core_through_bc_safe() + expired_quarantine())
     for path, line, message in found:
         print(f"::error file={path},line={line}::{message}")
     print(f"{len(found)} found")

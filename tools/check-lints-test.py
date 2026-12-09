@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import datetime
 import importlib.util
 import pathlib
 import subprocess
@@ -297,7 +298,35 @@ def main():
         LINTS.primitives_boundaries,
     )
 
-    print("check-lints-test: all 30 cases passed.")
+    today = datetime.date(2026, 12, 9)
+    expired = lambda: LINTS.expired_quarantine(today)
+    assert_catches(
+        "expired_quarantine catches a past until=",
+        {"app/check/quarantine.linux": "perf #1 2026-11-25 until=2026-12-08 slow\n"},
+        expired,
+        "quarantined until 2026-12-08",
+    )
+    assert_catches(
+        "expired_quarantine catches an unreadable until=",
+        {"app/check/quarantine.mac": "perf #1 2026-11-25 until=2026-13-45 slow\n"},
+        expired,
+        "until= takes a day",
+    )
+    assert_clean(
+        "expired_quarantine allows today, future, absent, comments and no step",
+        {
+            "app/check/quarantine.linux": (
+                "# perf #1 2026-11-25 until=2020-01-01 slow\n"
+                "perf #1 2026-11-25 until=2026-12-09 slow\n"
+                "perf #1 2026-11-25 until=2027-01-01\n"
+                "perf #1 2026-11-25 slow until=2020-01-01\n"
+                "perf #1 2026-11-25\n"
+            )
+        },
+        expired,
+    )
+
+    print("check-lints-test: all 33 cases passed.")
 
 
 if __name__ == "__main__":
