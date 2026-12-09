@@ -37,6 +37,7 @@ bool browser_drive_commit(void* hwnd, const char* text);
 bool browser_drive_marked(void* hwnd, size_t* start, size_t* length);
 bool browser_drive_fingers(void* hwnd, float x, float y, float dx, float dy, int phase);
 int browser_drive_ui2(const char* line);
+bool browser_drive_probe_find(const char* id, void** view, double* x, double* y);
 void* host_drop_target(void* hwnd);
 void host_drive_drags(HRESULT (*drag)(IDataObject*, DWORD, DWORD*, POINT*));
 void host_drive_real_input(void);
