@@ -283,6 +283,7 @@ pub enum Browser {
     Brave,
     Ilo,
     Dia,
+    Ardia,
     Vivaldi,
     Opera,
     Chromium,
@@ -294,7 +295,7 @@ pub enum Browser {
 pub const OFFERED: usize = 4;
 
 impl Browser {
-    pub const ALL: [Browser; 14] = [
+    pub const ALL: [Browser; 15] = [
         Browser::Arc,
         Browser::Chrome,
         Browser::Safari,
@@ -303,6 +304,7 @@ impl Browser {
         Browser::Brave,
         Browser::Ilo,
         Browser::Dia,
+        Browser::Ardia,
         Browser::Vivaldi,
         Browser::Opera,
         Browser::Chromium,
@@ -321,6 +323,7 @@ impl Browser {
             Browser::Brave => "Brave",
             Browser::Ilo => "ilo",
             Browser::Dia => "Dia",
+            Browser::Ardia => "Ardia",
             Browser::Vivaldi => "Vivaldi",
             Browser::Opera => "Opera",
             Browser::Chromium => "Chromium",
@@ -346,6 +349,7 @@ impl Browser {
             Browser::Brave => 0xF97316FF,
             Browser::Ilo => 0x18181BFF,
             Browser::Dia => 0x7C3AEDFF,
+            Browser::Ardia => 0xBE185DFF,
             Browser::Vivaldi => 0xDC2626FF,
             Browser::Opera => 0xE11D48FF,
             Browser::Chromium => 0x3B82F6FF,
@@ -873,6 +877,7 @@ pub struct Brought {
     pub spaces: Vec<BroughtSpace>,
     pub favorites: Vec<String>,
     pub tabs: Vec<String>,
+    pub note: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -4156,9 +4161,13 @@ fn import_preview(state: &OnboardingState, look: Look, room: gpui::Size<f32>) ->
         }
         (true, ImportPhase::Done) => Some("done".to_string()),
     };
-    let note = match here {
-        true => format!("Local import only · {} stays untouched", browser.name()),
-        false => format!("Install {} or pick a browser found here", browser.name()),
+    let said_why = brought
+        .and_then(|brought| brought.note.clone())
+        .filter(|_| here && phase == ImportPhase::Done);
+    let note = match (here, said_why) {
+        (true, Some(why)) => why,
+        (true, None) => format!("Local import only · {} stays untouched", browser.name()),
+        (false, _) => format!("Install {} or pick a browser found here", browser.name()),
     };
     bwin(look, room)
         .child(
@@ -4980,6 +4989,7 @@ mod tests {
             ],
             favorites: vec!["Docs".into(), "Calendar".into()],
             tabs: vec!["Notes".into()],
+            note: None,
         });
         assert_eq!(state.browser_cue(Browser::Arc), "2 Spaces · 4 pins");
         assert_eq!(state.kept_favorites(), ["Docs", "Calendar"]);
@@ -5416,6 +5426,7 @@ mod tests {
                     }],
                     favorites: vec!["Docs".into()],
                     tabs: vec!["Notes".into(), SEED_TABS[1].into()],
+                    note: None,
                 });
             })
         });

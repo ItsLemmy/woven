@@ -239,6 +239,7 @@ pub fn brought(found: &Found) -> Brought {
             .flat_map(|space| &space.today)
             .map(|tab| titled(&tab.name, &tab.url))
             .collect(),
+        note: found.note.as_ref().map(|note| note.said.to_string()),
     }
 }
 
