@@ -21,7 +21,7 @@ struct FieldFacts {
   bool secret = false;
   SecretKind kind = SecretKind::kNone;
   bool autofilled = false;
-  bool fixed = false;
+  bool pristine = false;
   bool select = false;
   std::optional<std::u16string> markup;
   std::optional<std::u16string> typed;
