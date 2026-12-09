@@ -37,6 +37,10 @@ impl AppHost for Glue {
         super::look_followed(cx);
     }
 
+    fn set_daily_count(&self, on: bool, cx: &mut App) {
+        crate::daily_count_host::set_on(on, cx);
+    }
+
     fn open_tab(&self, url: &'static str, cx: &mut App) {
         crate::open_in_profile(front_profile(cx), url);
     }

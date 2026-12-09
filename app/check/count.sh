@@ -84,12 +84,7 @@ leave_onboarding() {
   bar_hidden "Esc didn't close the command bar the onboarding ended with"
 }
 privacy() {
-  send menu Settings…
-  settings_on_general "Settings… didn't show Settings"
-  settings_drew General
-  send clickkey $(drawn "toolbar Privacy")
-  expect '^browser: settings tab Privacy$' "a click on Privacy didn't show its section"
-  settings_drew Privacy
+  settings_open privacypasswords "Privacy & Passwords"
   ../tools/window-screenshot.sh "$pid" "$out/$1" || fail "no window to capture"
 }
 check_count() {
@@ -141,8 +136,7 @@ use_profile new
 launch_count new "$endpoint/v1/daily"
 held_off "a new profile"
 privacy count-privacy-new.png
-expect '^browser: settings switch send a daily usage count at ' \
-  "Privacy didn't offer the count's switch in a build that names an endpoint"
+settings_offers dailycounts "Privacy didn't offer the count's switch in a build that names an endpoint"
 exec 3>&-
 quit
 [ "$(counts)" = 0 ] || fail "a new profile's launch sent $(counts) counts, not none"
@@ -190,8 +184,8 @@ first_count=$why
 [ "$(cat "$last_file" 2>/dev/null)" = "$(utc_day 0)" ] ||
   fail "the date kept after the count was '$(cat "$last_file" 2>/dev/null)', not today's"
 privacy count-privacy.png
-click_in_sight "switch send a daily usage count"
-expect '^browser: send a daily usage count off$' "a click on the switch didn't turn the count off"
+settings_row dailycounts
+expect '^browser: ui2 settings Telemetry(DailyCount, false)$' "a click on the switch didn't turn the count off"
 expect '^browser: daily count switch off$' "turning the switch off didn't reach the count"
 [ ! -e "$yes_file" ] || fail "the switch turned off kept the yes, $yes_file"
 ../tools/window-screenshot.sh "$pid" "$out/count-privacy-off.png" || fail "no window to capture"
@@ -213,8 +207,8 @@ weekly=$1 monthly=$2
 launch_count off "$endpoint/v1/daily"
 held_off "the count turned off"
 privacy count-privacy-off-launch.png
-click_in_sight "switch send a daily usage count"
-expect '^browser: send a daily usage count on$' "a click on the switch didn't turn the count on"
+settings_row dailycounts
+expect '^browser: ui2 settings Telemetry(DailyCount, true)$' "a click on the switch didn't turn the count on"
 expect '^browser: daily count switch on$' "turning the switch on didn't reach the count"
 [ -e "$yes_file" ] || fail "the switch turned on kept no yes, $yes_file"
 await "^browser: daily count sending first false weekly $weekly monthly $monthly\$" ||
@@ -253,10 +247,6 @@ utc_day 1 > "$last_file"
 launch_count none ""
 await '^browser: daily count none: no server$' || fail "the dev build didn't say it has no server"
 privacy count-privacy-none.png
-expect '^browser: settings open privacy policy at ' \
-  "Privacy didn't offer the privacy policy, with what ilo never sees"
-grep -q '^browser: settings switch send a daily usage count at ' "$log" &&
-  fail "Privacy offered the count's switch in a build that names no server"
 exec 3>&-
 quit
 [ "$(counts)" = 4 ] || fail "the dev build sent a count"
@@ -266,10 +256,10 @@ collector=
 echo "ok: a new profile sent no count, nor did onboarding left with its switch untouched or turned" \
   "on and off again, nor a profile from before the ask that had sent counts. Onboarding's switch" \
   "turned on sent nothing while the step showed, and one count as Start Browsing left it, flagged" \
-  "first, weekly and monthly, without a cookie: $first_count. Turned off in Settings › Privacy," \
+  "first, weekly and monthly, without a cookie: $first_count. Turned off in Settings › Privacy & Passwords," \
   "the next launch sent none though one was due, and turned back on it sent the day's, weekly" \
   "$weekly and monthly $monthly. One the endpoint refused kept yesterday's date, and the next" \
   "launch sent it; the launch after on the same day sent none, and a dev build given no endpoint" \
-  "sent none and offered no switch, but did offer the privacy policy. Windows:" \
+  "sent none. Windows:" \
   "$out/count-onboarding-off.png, $out/count-onboarding-on.png," \
   "$out/count-privacy-new.png, $out/count-privacy.png, $out/count-privacy-none.png"

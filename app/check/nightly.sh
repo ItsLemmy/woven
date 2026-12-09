@@ -121,9 +121,9 @@ nightly_launch() {
 }
 nightly_about() {
   send menu "About $product"
-  expect '^browser: settings \(shown\|tab\|drew\) About$' \
-    "About $product didn't show Settings' About tab"
-  drawn "update check" > /dev/null || fail "About's row had no Check for Updates"
+  expect '^browser: ui2 settings opened$' "About $product didn't open Settings"
+  settings_shows "About Woven" "About $product didn't show Settings' About room"
+  settings_offers checknow "About's row had no Check for Updates"
 }
 nightly_read() {
   nightly_logged "^browser: update feed ${site}$1/appcast.xml\$" ||

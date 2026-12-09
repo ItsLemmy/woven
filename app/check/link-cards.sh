@@ -258,17 +258,12 @@ expect '^browser: appearance light$' "View › Appearance › Light didn't turn 
 
 asked() { grep -c "^$1 " "$out/link-cards-public.log" || true; }
 
-send menu Settings…
-expect '^browser: settings shown ' "Settings… didn't show Settings"
-settings_drew
-send clickkey $(drawn "toolbar Links")
-expect '^browser: settings tab Links$' "a click on Links didn't show its tab"
-settings_drew Links
-click_in_sight "switch link cards"
-expect '^browser: link cards off$' "a click on Settings › Links' Link cards didn't turn it off"
+settings_open browsingdev "Browsing & Dev Mode"
+settings_row linkpeek
+expect '^browser: ui2 settings Core(LinkPreviews, false)$' "a click on Settings › Browsing & Dev Mode's Link Peek didn't turn it off"
 ../tools/window-screenshot.sh "$pid" "$out/link-cards-off.png" > /dev/null 2>&1 || true
 send key w cmd
-expect '^browser: settings hidden$' "⌘W didn't hide Settings"
+expect '^browser: ui2 settings closed$' "⌘W didn't close Settings"
 send click 600 560
 expect "^browser: title $tab pressed [0-9]*\$" "the cards' page didn't get the click back from Settings"
 bare_asked=$(asked /bare.html)
@@ -284,18 +279,11 @@ expect '^browser: link card not asked: off$' \
 send flags
 ! sed -n "/^browser: drive $off_step: /,\$p" "$log" | grep '^browser: link card \(loading\|page\|failed\)' ||
   fail "Link cards off: ⇧ on a link showed a card"
-send menu Settings…
-expect '^browser: settings shown ' "Settings… didn't show Settings"
-settings_drew
-if [ "$(sed -n 's/^browser: settings shown //p' "$log" | tail -1)" != Links ]; then
-  send clickkey $(drawn "toolbar Links")
-  expect '^browser: settings tab Links$' "a click on Links didn't show its tab"
-  settings_drew Links
-fi
-click_in_sight "switch link cards"
-expect '^browser: link cards on$' "a second click on Link cards' switch didn't turn it on"
+settings_open browsingdev "Browsing & Dev Mode"
+settings_row linkpeek
+expect '^browser: ui2 settings Core(LinkPreviews, true)$' "a second click on Link Peek's switch didn't turn it on"
 send key w cmd
-expect '^browser: settings hidden$' "⌘W didn't hide Settings"
+expect '^browser: ui2 settings closed$' "⌘W didn't close Settings"
 send click 600 560
 expect "^browser: title $tab pressed [0-9]*\$" "the cards' page didn't get the click back from Settings"
 card "$page_link" "https://cards.test/page.html" "Link cards on again"

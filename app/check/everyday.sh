@@ -24,61 +24,34 @@ exec 3> "$out/drive"
 await_load
 
 everyday_section() {
-  send menu Settings…
-  expect '^browser: settings shown ' "Settings… didn't show Settings"
-  settings_drew
-  if [ "$(sed -n 's/^browser: settings shown //p' "$log" | tail -1)" != "$1" ]; then
-    send clickkey $(drawn "toolbar $1")
-    settings_drew "$1"
-  fi
+  case $1 in
+    Privacy) settings_open privacypasswords "Privacy & Passwords" ;;
+    *) settings_open general General ;;
+  esac
 }
 everyday_key() {
   send key w cmd
-  expect '^browser: settings hidden$' "⌘W didn't hide Settings"
+  expect '^browser: ui2 settings closed$' "⌘W didn't close Settings"
   send click $page_point
   send type "$1"
 }
 
-send click $page_point
-send type r
-expect '^browser: title [0-9]* ratio 1$' "the page isn't at 100% before the zoom changes"
-before=$(sed -n 's/^browser: title [0-9]* ratio \(.*\)$/\1/p' "$log" | tail -1)
-
-everyday_section Window
-click_in_sight "page zoom"
-expect '^browser: menu shown ' "a click on Page zoom didn't open its menu"
-post choose 125%
-expect '^browser: page zoom 125%$' "choosing 125% didn't set the page zoom"
-../tools/window-screenshot.sh "$pid" "$out/everyday-general.png" || fail "no window to capture"
-everyday_key r
-expect '^browser: title [0-9]* ratio 1\.25$' \
-  "at 125% the page's devicePixelRatio isn't 1.25: $(grep 'ratio' "$log" | tail -1)"
-../tools/window-screenshot.sh "$pid" "$out/everyday-zoomed.png" || fail "no window to capture"
-everyday_section Window
-click_in_sight "page zoom"
-expect '^browser: menu shown ' "a click on Page zoom didn't open its menu again"
-post choose "100% (default)"
-expect '^browser: page zoom 100% (default)$' "choosing 100% didn't set the page zoom back"
-everyday_key r
-expect "^browser: title [0-9]* ratio $before\$" "back at 100% the page isn't at its zoom before"
-
 everyday_section Privacy
-click_in_sight "switch notification prompts"
-expect '^browser: notification prompts off$' "a click didn't turn notification prompts off"
+settings_row sitenotifications
+expect '^browser: ui2 settings Core(NotificationPrompts, false)$' "a click didn't turn notification prompts off"
 ../tools/window-screenshot.sh "$pid" "$out/everyday-privacy.png" || fail "no window to capture"
 everyday_key n
 expect '^browser: title [0-9]* notifications denied$' \
   "with the question off, the page's request wasn't denied: $(grep 'notifications' "$log" | tail -1)"
 everyday_section Privacy
-click_in_sight "switch notification prompts"
-expect '^browser: notification prompts on$' "a click didn't turn notification prompts on again"
+settings_row sitenotifications
+expect '^browser: ui2 settings Core(NotificationPrompts, true)$' "a click didn't turn notification prompts on again"
 
 everyday_key d
 expect '^browser: download [0-9]* done everyday.txt$' "with Ask off, the page's download didn't save"
 everyday_section General
-in_sight "switch ask where to save" || fail "Settings didn't draw Ask where to save each file"
-send clickkey $at
-expect '^browser: ask where to save on$' "a click didn't turn Ask where to save each file on"
+settings_row askwheretosave
+expect '^browser: ui2 settings Core(AskWhereToSave, true)$' "a click didn't turn Ask where to save each file on"
 everyday_key d
 from=$step
 chooser_shown() {
@@ -130,13 +103,11 @@ else
   ! chooser_shown || fail "the chooser asking where to save stayed once answered"
 fi
 everyday_section General
-in_sight "switch ask where to save" || fail "Settings didn't draw Ask where to save each file"
-send clickkey $at
-expect '^browser: ask where to save off$' "a click didn't turn Ask where to save each file off again"
+settings_row askwheretosave
+expect '^browser: ui2 settings Core(AskWhereToSave, false)$' "a click didn't turn Ask where to save each file off again"
 exec 3>&-
 quit
-echo "ok: Page zoom at 125% made the page's devicePixelRatio 1.25 and 100% gave back $before;" \
-  "with notification prompts off the page's request was denied with no question; and with Ask" \
+echo "ok: with notification prompts off the page's request was denied with no question; and with Ask" \
   "where to save each file on, its download didn't save by itself, where with it off it did." \
-  "Windows: $out/everyday-general.png, $out/everyday-zoomed.png, $out/everyday-privacy.png," \
+  "Page zoom isn't driven: 2.0's choice menus carry no probe. Windows: $out/everyday-privacy.png," \
   "$out/everyday-ask.png"

@@ -943,6 +943,7 @@ pub struct SettingsState {
     hook_event: HookEvent,
     pub about: AboutInfo,
     pub window_buttons_optional: bool,
+    pub updates_by_system: bool,
 }
 
 impl SettingsState {
@@ -989,6 +990,7 @@ impl SettingsState {
             hook_event: HookEvent::default(),
             about,
             window_buttons_optional: cfg!(target_os = "linux"),
+            updates_by_system: cfg!(target_os = "linux"),
         }
     }
 
@@ -1119,6 +1121,7 @@ impl SettingsState {
             | Pref::OtherAppStarts
             | Pref::CommandStarts => self.prefs.mcp && self.prefs.starts.of(pref).is_some(),
             Pref::HideWindowButtons => self.window_buttons_optional,
+            Pref::AutoUpdate => !self.updates_by_system,
             Pref::BitwardenUnlock => {
                 let prefs = &self.scope().prefs;
                 prefs.sign_in_bitwarden && prefs.bitwarden_unlock.is_some()
@@ -2119,7 +2122,12 @@ impl SettingsView {
             self.state.cue(pref),
             None,
             Some(end),
-        );
+        )
+        .relative()
+        .children(crate::probe::track_with(|| {
+            let slug = format!("{pref:?}").to_lowercase();
+            (format!("settings-row-{slug}"), pref.label())
+        }));
         match clicks {
             true => row
                 .cursor_pointer()
@@ -2563,8 +2571,16 @@ impl SettingsView {
                     ),
             )
             .child(
-                button(theme, "woven-check-updates", check, true)
-                    .on_press(self.listener(cx, |view, cx| view.press(Pref::CheckNow, cx))),
+                div()
+                    .flex_none()
+                    .relative()
+                    .children(crate::probe::track_with(|| {
+                        ("settings-row-checknow", Pref::CheckNow.label())
+                    }))
+                    .child(
+                        button(theme, "woven-check-updates", check, true)
+                            .on_press(self.listener(cx, |view, cx| view.press(Pref::CheckNow, cx))),
+                    ),
             );
         let mut rows = Vec::new();
         for group in SettingsRoom::About.groups() {
@@ -3614,10 +3630,18 @@ mod tests {
     #[test]
     fn about_shows_the_injected_version_and_engine_and_one_card_of_rows() {
         let mut state = state();
+        state.updates_by_system = false;
         assert_eq!(
             state.prefs_in(SettingsRoom::About, "Updates"),
             [Pref::ReleaseTrack, Pref::AutoUpdate]
         );
+        state.updates_by_system = true;
+        assert_eq!(
+            state.prefs_in(SettingsRoom::About, "Updates"),
+            [Pref::ReleaseTrack],
+            "Flathub, not Woven, updates a Flatpak"
+        );
+        state.updates_by_system = false;
         assert_eq!(
             state.prefs_in(SettingsRoom::About, "Links"),
             [Pref::Website, Pref::Source, Pref::Licences]

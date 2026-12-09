@@ -19,13 +19,9 @@ else
   pid=$!
   exec 3> "$out/drive"
   await '^browser: window opened [0-9]' || fail "the second launch opened no window"
-  send menu Settings…
-  expect '^browser: settings shown ' "Settings… didn't show Settings"
-  settings_drew
-  send clickkey $(drawn "search")
+  settings_open general General
   send type zoom
-  expect '^browser: settings search "zoom" finds ' \
-    "the search typed in the second launch didn't take its keys"
+  settings_typed zoom "the search typed in the second launch didn't take its keys"
   quit
   echo "ok: later-launch: keys typed in a later launch reach the UI as typed"
 fi
