@@ -173,6 +173,41 @@ fn the_store_and_profile_are_left_as_they_were() {
 }
 
 #[test]
+fn off_macos_the_store_is_never_asked_for_and_says_it_is_encrypted() {
+    let dia = dia(&fixture());
+    assert!(super::files_for(&dia, false).is_empty());
+    assert_eq!(super::note_for(&dia, false), encrypted());
+}
+
+#[test]
+fn on_macos_the_store_marks_dia_as_having_spaces_and_the_live_answer_speaks_instead() {
+    let dia = dia(&fixture());
+    let files = super::files_for(&dia, true);
+    assert_eq!(files.len(), 2);
+    assert!(files.iter().all(|file| file.ends_with(TABS)));
+    assert_eq!(super::note_for(&dia, true), None);
+    let found = super::asked(&dia, &super::Answer::NotRunning);
+    assert_eq!(
+        found.note.map(|note| note.said),
+        Some(super::dia_live::OPEN_DIA)
+    );
+}
+
+#[test]
+fn live_spaces_land_in_the_woven_profile_of_the_same_name() {
+    let dia = dia(&fixture());
+    let work = &dia.profiles[1];
+    let json = format!(
+        r#"{{"windows":[{{"profiles":[{{"name":"{}","index":7,"tabs":[
+        {{"url":"https://tracker.example.com/","title":"t","isPinned":true}}]}}]}}]}}"#,
+        work.name
+    );
+    let found = super::asked(&dia, &super::Answer::Tabs(json));
+    assert_eq!(found.spaces.len(), 1);
+    assert_eq!(found.spaces[0].profile, read::from(work));
+}
+
+#[test]
 fn windows_finds_dia_from_the_store_and_its_installer_and_says_so_for_both() {
     let home = placed(
         "dia-windows",
