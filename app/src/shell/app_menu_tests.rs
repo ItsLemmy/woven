@@ -193,3 +193,40 @@ fn alt_keys_the_menu_only_on_windows(cx: &mut TestAppContext) {
         cfg!(windows)
     );
 }
+
+#[gpui::test]
+fn escape_gives_the_keyboard_back_to_the_page_from_the_menu(cx: &mut TestAppContext) {
+    let (shell, cx, host) = window(cx, true);
+    on_windows(&shell, cx);
+    host.page_keys.set(Some(true));
+    tap_alt(&shell, cx);
+    assert!(keyed(&shell, cx));
+    host.take();
+    shell.update(cx, |shell, cx| shell.run(Command::Stop, "ui", cx));
+    cx.run_until_parked();
+    assert!(!keyed(&shell, cx), "Esc kept the menu's stop");
+    assert!(host.take().contains(&"focus page".to_owned()));
+}
+
+#[gpui::test]
+fn escape_from_a_menu_keyed_in_the_sidebar_leaves_the_keyboard_there(cx: &mut TestAppContext) {
+    let (shell, cx, host) = window(cx, true);
+    on_windows(&shell, cx);
+    host.page_keys.set(Some(false));
+    tap_alt(&shell, cx);
+    assert!(keyed(&shell, cx));
+    host.take();
+    shell.update(cx, |shell, cx| shell.run(Command::Stop, "ui", cx));
+    cx.run_until_parked();
+    assert!(!keyed(&shell, cx));
+    assert!(!host.take().contains(&"focus page".to_owned()));
+}
+
+#[gpui::test]
+fn alt_that_cannot_reach_the_menu_keys_nothing(cx: &mut TestAppContext) {
+    let (shell, cx, _) = window(cx, true);
+    on_windows(&shell, cx);
+    shell.update(cx, |shell, _| shell.page_fullscreen = true);
+    tap_alt(&shell, cx);
+    assert!(!keyed(&shell, cx));
+}

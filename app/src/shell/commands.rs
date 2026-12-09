@@ -1201,6 +1201,9 @@ impl Shell {
             return;
         }
         let key = matches!(from, "ui" | "page");
+        if matches!(command, Command::Stop) && key && self.keyed_menu.is_some() {
+            return self.give_back_menu_keys("escape", cx);
+        }
         if matches!(command, Command::Stop) && key && self.escape_unused(cx) {
             return;
         }
