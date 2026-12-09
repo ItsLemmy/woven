@@ -237,13 +237,10 @@ mod tests {
     #[test]
     fn github_pages_name_their_repository() {
         for (page, repo) in [
+            ("https://github.com/acme/widgets/pull/12", "acme/widgets"),
             (
-                "https://github.com/tielemans-dev/woven/pull/12",
-                "tielemans-dev/woven",
-            ),
-            (
-                "https://github.com/tielemans-dev/woven/issues/3#issuecomment-1",
-                "tielemans-dev/woven",
+                "https://github.com/acme/widgets/issues/3#issuecomment-1",
+                "acme/widgets",
             ),
             ("https://github.com/o/r.git", "o/r"),
             ("https://github.com/o/r?tab=readme", "o/r"),
