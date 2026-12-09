@@ -4,7 +4,7 @@ Native Swift on WebKit (`WKWebView`), replacing Safari on iOS 26+. Adds to root 
 
 ## Sync contract (unverified across compilers)
 
-- `IloSync` (`Sync/`) hand-codes the wire format `core/sync_spaces.cc` (`core/sync_spaces.proto`) reads, and `Sync/Sources/IloSync/PasswordWrite.swift` hand-builds the record name `core/sync_guard.cc` expects. Changing either side requires updating both in one PR with tests on each.
+- `IloSync` (`Sync/`) hand-codes the Spaces wire format `app/crates/woven-session/src/sync_spaces/entity.rs` reads and writes, and `Sync/Sources/IloSync/PasswordWrite.swift` hand-builds the record name `core/sync_guard.cc` expects. Changing either side requires updating both in one PR with tests on each.
 - Local UI state (hiding a tile) never mutates synced account data; account writes must remain readable by desktop.
 
 ## Safety

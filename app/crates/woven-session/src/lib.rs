@@ -1,6 +1,7 @@
 pub mod backups;
 pub mod settings;
 pub mod spaces;
+pub mod sync_spaces;
 
 pub use settings::Settings;
 

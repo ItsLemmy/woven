@@ -133,6 +133,7 @@ mod settings;
 #[cfg(target_os = "linux")]
 #[path = "../platform/linux/shadows.rs"]
 mod shadows;
+mod sync_spaces_host;
 #[cfg(target_os = "linux")]
 #[path = "../platform/linux/system.rs"]
 mod system;
@@ -1239,6 +1240,8 @@ fn switches_and_host(given: Vec<String>) -> (Vec<CString>, bc::bc_host) {
         sync_devices_changed: Some(sync_devices_changed),
         settings_changed: Some(settings_changed),
         sync_records_changed: Some(sync_records_changed),
+        sync_records_state: Some(sync_spaces_host::sync_records_state),
+        sync_spaces_changed: Some(sync_spaces_host::sync_spaces_changed),
         tab_text: Some(tab_text),
         tab_language: Some(tab_language),
         tab_translate_texts: Some(tab_translate_texts),

@@ -255,6 +255,7 @@ pub(crate) fn open_window_as(
         shell.update(cx, |shell, cx| shell.set_little_windows(little, cx));
         CX.set(Some(cx.to_async()));
         session_host::ready(cx);
+        sync_spaces_host::ready();
         if let Some(state) = SYNC_STATE.with_borrow_mut(Option::take) {
             settings::sync_changed(state, cx);
         }

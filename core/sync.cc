@@ -53,7 +53,7 @@
 #include "browser_core/sync_pairing.h"
 #include "browser_core/sync_records.h"
 #include "browser_core/sync_sign_in.h"
-#include "browser_core/sync_spaces.h"
+#include "browser_core/sync_spaces_host.h"
 #include "browser_core/sync_trouble.h"
 #include "browser_core/sync_relay.h"
 #include "browser_core/sync_relay_wait.h"

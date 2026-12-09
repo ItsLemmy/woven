@@ -1,5 +1,5 @@
-#ifndef BROWSER_CORE_SYNC_SPACES_H_
-#define BROWSER_CORE_SYNC_SPACES_H_
+#ifndef BROWSER_CORE_SYNC_SPACES_HOST_H_
+#define BROWSER_CORE_SYNC_SPACES_HOST_H_
 
 #include <map>
 #include <memory>
@@ -14,6 +14,9 @@ namespace syncer {
 class DataTypeController;
 }
 
+// The core's side of Spaces sync, whose rules the app owns (BC_SYNC_RECORDS_SPACES): the records'
+// bridge, telling the app the Spaces changed, whether the account has been heard since this
+// computer was away, and which tabs other devices show, as the app last gave them.
 namespace browser_core::sync_spaces {
 
 std::unique_ptr<syncer::DataTypeController> Controller(Profile* profile);

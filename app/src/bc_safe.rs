@@ -430,6 +430,11 @@ pub fn session_save(even_unchanged: bool) {
 }
 
 pub const SYNC_RECORDS_SETTINGS: i32 = bc::BC_SYNC_RECORDS_SETTINGS as i32;
+pub const SYNC_RECORDS_SPACES: i32 = bc::BC_SYNC_RECORDS_SPACES as i32;
+
+pub fn sync_records_pause(kind: i32, paused: bool) {
+    unsafe { bc::bc_sync_records_pause(kind, paused) }
+}
 
 pub fn sync_records_put<'a>(
     kind: i32,
@@ -2061,5 +2066,280 @@ mod tests {
         assert_eq!(words[0].1.as_bytes(), b"menu");
         let all = arrange_words(&crate::boosts::arrange::KINDS);
         assert_eq!(all.len(), crate::boosts::arrange::KINDS.len());
+    }
+}
+
+pub mod sync_spaces {
+    pub fn shown_elsewhere(tabs: &[crate::bc::bc_sync_shown]) {
+        unsafe { crate::bc::bc_sync_shown_elsewhere(tabs.as_ptr(), tabs.len()) }
+    }
+
+    pub fn applied() {
+        unsafe { crate::bc::bc_sync_spaces_applied() }
+    }
+
+    use std::ffi::{CStr, CString, c_char, c_void};
+
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
+    use woven_session::sync_spaces::live::{
+        Handed, Live, LiveRow, LiveSpace, NewTab, Node, Row, Snapshot, SpaceFields,
+    };
+    pub use woven_session::sync_spaces::{
+        Effects, Millis, Record, SETTLE_MS, SHOWN_SETTLE_MS, Spaces, live,
+    };
+
+    use crate::bc;
+
+    pub struct CoreSpaces;
+
+    fn text(text: *const c_char) -> String {
+        if text.is_null() {
+            return String::new();
+        }
+        unsafe { CStr::from_ptr(text) }
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    fn c(text: &str) -> CString {
+        CString::new(text).unwrap_or_default()
+    }
+
+    fn node_of(node: &bc::bc_sync_node) -> Option<Node> {
+        let id = text(node.id);
+        if id.is_empty() {
+            return None;
+        }
+        let position = STANDARD.decode(text(node.position)).unwrap_or_default();
+        Some(Node { id, position })
+    }
+
+    fn slice<'a, T>(items: *const T, count: usize) -> &'a [T] {
+        if items.is_null() || count == 0 {
+            return &[];
+        }
+        unsafe { std::slice::from_raw_parts(items, count) }
+    }
+
+    fn row_of(row: &bc::bc_sync_row) -> LiveRow {
+        LiveRow {
+            row: row.row,
+            node: node_of(&row.node),
+            folder: row.folder,
+            is_folder: row.is_folder,
+            is_today_folder: row.is_today_folder,
+            tab: row.tab,
+            name: text(row.name),
+            icon: text(row.icon),
+            url: text(row.url),
+            title: text(row.title),
+            seen: row.seen,
+            showing: row.showing,
+            loaded: row.loaded,
+        }
+    }
+
+    fn rows(items: *const bc::bc_sync_row, count: usize) -> Vec<LiveRow> {
+        slice(items, count).iter().map(row_of).collect()
+    }
+
+    unsafe extern "C" fn take(
+        context: *mut c_void,
+        spaces: *const bc::bc_sync_space,
+        count: usize,
+        handed: *const bc::bc_sync_handed,
+        handed_count: usize,
+    ) {
+        let snapshot = unsafe { &mut *context.cast::<Snapshot>() };
+        snapshot.spaces = (slice(spaces, count).iter())
+            .map(|space| LiveSpace {
+                space: space.space,
+                node: node_of(&space.node),
+                agent: space.agent,
+                name: text(space.name),
+                color: space.has_color.then_some(space.color),
+                icon: text(space.icon),
+                theme: text(space.theme),
+                touched: space.touched,
+                favorites: space.favorites,
+                pinned: rows(space.pinned, space.pinned_count),
+                today: rows(space.today, space.today_count),
+                today_folders: rows(space.today_folders, space.today_folders_count),
+            })
+            .collect();
+        snapshot.handed = (slice(handed, handed_count).iter())
+            .map(|each| Handed {
+                tab: each.tab,
+                home: each.home,
+                pin: each.pin,
+                node: text(each.node),
+            })
+            .collect();
+    }
+
+    fn sized(copy: impl Fn(*mut c_char, usize) -> usize) -> String {
+        let length = copy(std::ptr::null_mut(), 0);
+        let mut out = vec![0u8; length + 1];
+        copy(out.as_mut_ptr().cast(), out.len());
+        out.truncate(length);
+        String::from_utf8_lossy(&out).into_owned()
+    }
+
+    impl Live for CoreSpaces {
+        fn read(&mut self) -> Snapshot {
+            let mut snapshot = Snapshot::default();
+            unsafe { bc::bc_sync_spaces(Some(take), (&raw mut snapshot).cast()) };
+            snapshot
+        }
+
+        fn put_space(&mut self, space: Row, fields: &SpaceFields) -> Row {
+            let (name, icon, theme) = (c(fields.name), c(fields.icon), c(fields.theme));
+            unsafe {
+                bc::bc_sync_space_put(
+                    space,
+                    name.as_ptr(),
+                    fields.color.is_some(),
+                    fields.color.unwrap_or(0),
+                    icon.as_ptr(),
+                    theme.as_ptr(),
+                )
+            }
+        }
+
+        fn set_node(&mut self, space: Row, row: Row, node: &Node) {
+            let id = c(&node.id);
+            let position = c(&STANDARD.encode(&node.position));
+            let node = bc::bc_sync_node {
+                id: id.as_ptr(),
+                position: position.as_ptr(),
+            };
+            unsafe { bc::bc_sync_node_set(space, row, &node) }
+        }
+
+        fn delete_space(&mut self, space: Row) {
+            unsafe { bc::bc_sync_remove(space, 0) }
+        }
+
+        fn delete_folder(&mut self, space: Row, folder: Row) {
+            if folder != 0 {
+                unsafe { bc::bc_sync_remove(space, folder) }
+            }
+        }
+
+        fn close_tab(&mut self, tab: Row) {
+            unsafe { bc::bc_sync_remove(0, tab) }
+        }
+
+        fn move_to_space(&mut self, tab: Row, space: Row) {
+            unsafe { bc::bc_sync_move_to_space(tab, space) }
+        }
+
+        fn add_folder(
+            &mut self,
+            space: Row,
+            name: &str,
+            icon: &str,
+            folder: Row,
+            at: usize,
+        ) -> Row {
+            let (name, icon) = (c(name), c(icon));
+            unsafe { bc::bc_sync_folder_add(space, name.as_ptr(), icon.as_ptr(), folder, at) }
+        }
+
+        fn add_today_folder(&mut self, space: Row, name: &str, icon: &str, tabs: &[Row]) -> Row {
+            let (name, icon) = (c(name), c(icon));
+            unsafe {
+                bc::bc_sync_today_folder_add(
+                    space,
+                    name.as_ptr(),
+                    icon.as_ptr(),
+                    tabs.as_ptr(),
+                    tabs.len(),
+                )
+            }
+        }
+
+        fn put_folder(&mut self, space: Row, folder: Row, name: &str, icon: &str) {
+            let (name, icon) = (c(name), c(icon));
+            unsafe { bc::bc_sync_folder_put(space, folder, name.as_ptr(), icon.as_ptr()) }
+        }
+
+        fn add_tab(
+            &mut self,
+            space: Row,
+            pinned: bool,
+            folder: Row,
+            at: usize,
+            tab: &NewTab,
+        ) -> Row {
+            let (url, title, name, icon) = (c(tab.url), c(tab.title), c(tab.name), c(tab.icon));
+            unsafe {
+                bc::bc_sync_tab_add(
+                    space,
+                    pinned,
+                    folder,
+                    at,
+                    url.as_ptr(),
+                    title.as_ptr(),
+                    name.as_ptr(),
+                    icon.as_ptr(),
+                    tab.seen.unwrap_or(-1),
+                )
+            }
+        }
+
+        fn move_row(
+            &mut self,
+            space: Row,
+            row: Row,
+            pinned: bool,
+            folder: Row,
+            at: usize,
+            url: &str,
+        ) {
+            let url = c(url);
+            unsafe { bc::bc_sync_move(space, row, pinned, folder, at, url.as_ptr()) }
+        }
+
+        fn set_pinned_url(&mut self, space: Row, tab: Row, url: &str) {
+            let url = c(url);
+            unsafe { bc::bc_sync_pinned_url_set(space, tab, url.as_ptr()) }
+        }
+
+        fn repoint(&mut self, tab: Row, url: &str, title: &str) {
+            let (url, title) = (c(url), c(title));
+            unsafe { bc::bc_sync_repoint(tab, url.as_ptr(), title.as_ptr()) }
+        }
+
+        fn see(&mut self, tab: Row, seen: i64) {
+            unsafe { bc::bc_sync_see(tab, seen) }
+        }
+
+        fn here(&mut self) -> String {
+            sized(|out, capacity| unsafe { bc::bc_sync_here(out, capacity) })
+        }
+
+        fn ours(&mut self, device: &str) -> bool {
+            let device = c(device);
+            unsafe { bc::bc_sync_ours(device.as_ptr()) }
+        }
+
+        fn account_devices(&mut self) -> Vec<String> {
+            let lines = sized(|out, capacity| unsafe { bc::bc_sync_devices(out, capacity) });
+            lines.lines().map(str::to_owned).collect()
+        }
+
+        fn in_use(&mut self) -> bool {
+            unsafe { bc::bc_in_use() }
+        }
+
+        fn checked(&self) -> bool {
+            std::env::var_os("BROWSER_CHECK").is_some()
+        }
+
+        fn log(&mut self, line: &str) {
+            crate::log!("{line}");
+        }
     }
 }

@@ -40,7 +40,7 @@
 #include "browser_core/profiles.h"
 #include "browser_core/session_keep_rule.h"
 #include "browser_core/space.h"
-#include "browser_core/sync_spaces.h"
+#include "browser_core/sync_spaces_host.h"
 #include "browser_core/system_engine.h"
 #include "browser_core/tab.h"
 #include "browser_core/webrtc.h"

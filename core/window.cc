@@ -56,7 +56,7 @@
 #include "browser_core/space.h"
 #include "browser_core/suggest.h"
 #include "browser_core/sync.h"
-#include "browser_core/sync_spaces.h"
+#include "browser_core/sync_spaces_host.h"
 #include "browser_core/tab.h"
 #include "browser_core/tile.h"
 #include "browser_core/window_frames.h"

@@ -572,6 +572,85 @@ typedef struct bc_sync_record {
 
 // The kinds of record, each its own sync data type.
 #define BC_SYNC_RECORDS_SETTINGS 0
+// Spaces, their pinned and Today tabs and folders, and which tabs each device shows.
+#define BC_SYNC_RECORDS_SPACES 1
+
+// What bc_host.sync_records_state tells of a kind's records.
+// The core read them from its store and sync tracks them: |records| is all of them as other
+// devices have them.
+#define BC_SYNC_RECORDS_READY 0
+// This device is about to have all the account's records for the first time; they come next.
+#define BC_SYNC_RECORDS_MERGING 1
+// All the account's records came.
+#define BC_SYNC_RECORDS_MERGED 2
+// Sync stopped and forgot them; nothing is sent until READY again.
+#define BC_SYNC_RECORDS_OFF 3
+// The account's devices changed; |at| is when the download that heard all of them started, or 0.
+#define BC_SYNC_RECORDS_DEVICES 4
+// Signing out: the app gives the deletions it wants sent first, from inside the call.
+#define BC_SYNC_RECORDS_LEAVING 5
+
+// A Spaces sync node: a Space's, folder's or tab's id (a lowercase UUID) and its position as a
+// base64 serialized sync_pb.UniquePosition; NULL or "" for none.
+typedef struct bc_sync_node {
+  const char* id;
+  const char* position;
+} bc_sync_node;
+
+// A pinned row, a Today tab or a Today folder, as Spaces sync reads it.
+typedef struct bc_sync_row {
+  bc_id row;
+  bc_sync_node node;
+  // The folder it's in: a pinned folder, or a Today tab's Today folder; 0 for none.
+  bc_id folder;
+  bool is_folder;
+  bool is_today_folder;
+  // A tab backs the row.
+  bool tab;
+  // A folder's name and icon, or the tab's.
+  const char* name;
+  const char* icon;
+  // A pinned tab's pinned URL, or a Today tab's page's.
+  const char* url;
+  const char* title;
+  // Last seen, in seconds since the Unix epoch; now while a window shows it.
+  int64_t seen;
+  bool showing;
+  bool loaded;
+} bc_sync_row;
+
+typedef struct bc_sync_space {
+  bc_id space;
+  bc_sync_node node;
+  bool agent;
+  const char* name;
+  bool has_color;
+  uint32_t color;
+  const char* icon;
+  const char* theme;
+  bool touched;
+  size_t favorites;
+  const bc_sync_row* pinned;
+  size_t pinned_count;
+  const bc_sync_row* today;
+  size_t today_count;
+  const bc_sync_row* today_folders;
+  size_t today_folders_count;
+} bc_sync_space;
+
+// A tab the user handed an agent: the Space it's from, and its node there.
+typedef struct bc_sync_handed {
+  bc_id tab;
+  bc_id home;
+  bool pin;
+  const char* node;
+} bc_sync_handed;
+
+// A Today tab another device shows, and since when (seconds since the Unix epoch).
+typedef struct bc_sync_shown {
+  bc_id tab;
+  int64_t since;
+} bc_sync_shown;
 
 typedef struct bc_sync_pairing {
   const char* id;
@@ -1124,6 +1203,17 @@ typedef struct bc_host {
                                int kind,
                                const bc_sync_record* records,
                                size_t count);
+  // |state| (BC_SYNC_RECORDS_READY and on) of the records of |kind|. On the main thread; the app
+  // may call bc_sync_records_put from it.
+  void (*sync_records_state)(void* context,
+                             int kind,
+                             int state,
+                             double at,
+                             const bc_sync_record* records,
+                             size_t count);
+  // Spaces changed, or (|shown|) which tabs windows show. The app reads them with bc_sync_spaces
+  // when it next syncs them. Never calls into the core.
+  void (*sync_spaces_changed)(void* context, bool shown);
 } bc_host;
 
 // Call it once, on the main thread; it runs the main run loop.
@@ -1670,6 +1760,78 @@ BC_EXPORT void bc_session_save(bool even_unchanged);
 // other devices each that differs from what they have. Callable before bc_main; until the first
 // call, the core sends nothing of |kind|.
 BC_EXPORT void bc_sync_records_put(int kind, const bc_sync_record* records, size_t count);
+// While |paused|, the core sends nothing of |kind|, and Sync tells of an update to install.
+BC_EXPORT void bc_sync_records_pause(int kind, bool paused);
+
+// Spaces sync. The app owns its rules; each call below is one change the core makes for it.
+// Gives |take| every Space as it is now, and the tabs agents hold that users handed them.
+BC_EXPORT void bc_sync_spaces(void (*take)(void* context,
+                                           const bc_sync_space* spaces,
+                                           size_t count,
+                                           const bc_sync_handed* handed,
+                                           size_t handed_count),
+                              void* context);
+// Sets |space|'s name, color, icon and theme, or makes a Space with them in the start profile when
+// |space| is 0. Returns the Space, or 0.
+BC_EXPORT bc_id bc_sync_space_put(bc_id space,
+                                  const char* name,
+                                  bool has_color,
+                                  uint32_t color,
+                                  const char* icon,
+                                  const char* theme);
+// Gives |row| in |space| (|space| itself when |row| is 0) |node|.
+BC_EXPORT void bc_sync_node_set(bc_id space, bc_id row, const bc_sync_node* node);
+// Deletes |space| (|row| 0), its folder |row|, or (logged) closes tab |row|, whatever its Space.
+BC_EXPORT void bc_sync_remove(bc_id space, bc_id row);
+BC_EXPORT void bc_sync_move_to_space(bc_id tab, bc_id space);
+BC_EXPORT bc_id bc_sync_folder_add(bc_id space,
+                                   const char* name,
+                                   const char* icon,
+                                   bc_id folder,
+                                   size_t at);
+BC_EXPORT bc_id bc_sync_today_folder_add(bc_id space,
+                                         const char* name,
+                                         const char* icon,
+                                         const bc_id* tabs,
+                                         size_t count);
+BC_EXPORT void bc_sync_folder_put(bc_id space, bc_id folder, const char* name, const char* icon);
+// Adds a tab at |url|, pinned or in Today, in |folder| at |at|. |seen| is seconds since the Unix
+// epoch, or negative for now. Returns the tab, or 0.
+BC_EXPORT bc_id bc_sync_tab_add(bc_id space,
+                                bool pinned,
+                                bc_id folder,
+                                size_t at,
+                                const char* url,
+                                const char* title,
+                                const char* name,
+                                const char* icon,
+                                int64_t seen);
+// Moves a row to pinned or Today, in |folder| at |at|. A tab moved into pinned keeps |url| as its
+// pinned URL; a Today folder moved into pinned gives each tab its page's.
+BC_EXPORT void bc_sync_move(bc_id space,
+                            bc_id row,
+                            bool pinned,
+                            bc_id folder,
+                            size_t at,
+                            const char* url);
+BC_EXPORT void bc_sync_pinned_url_set(bc_id space, bc_id tab, const char* url);
+// Points a tab no window shows at |url|, unloading it first, when that's another page.
+BC_EXPORT void bc_sync_repoint(bc_id tab, const char* url, const char* title);
+// Moves a tab's last seen later, to |seen| seconds since the Unix epoch.
+BC_EXPORT void bc_sync_see(bc_id tab, int64_t seen);
+// This device's Spaces sync cache GUID, "" when sync doesn't track Spaces.
+BC_EXPORT size_t bc_sync_here(char* guid, size_t capacity);
+// Whether |guid| is this device's, now or before.
+BC_EXPORT bool bc_sync_ours(const char* guid);
+// The account's devices' cache GUIDs, one a line.
+BC_EXPORT size_t bc_sync_devices(char* guids, size_t capacity);
+// Whether someone used this computer in the last 10 minutes.
+BC_EXPORT bool bc_in_use(void);
+// The Today tabs other devices show, for auto-archive, which it reschedules; replaces what was
+// given before.
+BC_EXPORT void bc_sync_shown_elsewhere(const bc_sync_shown* tabs, size_t count);
+// Changes from other devices reached the Spaces: the open tabs this device tells them of follow.
+BC_EXPORT void bc_sync_spaces_applied(void);
 
 BC_EXPORT bool bc_archive_note(void);
 BC_EXPORT void bc_dismiss_archive_note(void);

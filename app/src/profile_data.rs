@@ -209,6 +209,10 @@ pub(crate) unsafe extern "C" fn sync_records_changed(
     records: *const bc::bc_sync_record,
     count: usize,
 ) {
+    if kind == bc_safe::SYNC_RECORDS_SPACES {
+        crate::sync_spaces_host::came(records, count);
+        return;
+    }
     if kind != bc_safe::SYNC_RECORDS_SETTINGS {
         return;
     }
