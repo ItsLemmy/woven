@@ -98,8 +98,8 @@ await '^browser: title [0-9]* ready$' || fail "the scrolling page didn't draw"
 check_buttons() {
   buttons=$(sed -n "/^browser: drive $step: /,\$p" "$log" | grep -m1 '^browser: layout buttons' |
     cut -d' ' -f4-)
-  expected="20.0,22.0 43.0,22.0 66.0,22.0"
-  { [ "${2:-}" = hidden ] || windows; } && expected="hidden hidden hidden"
+  # Woven 2.0's rail draws its own window buttons, so the system's stay hidden.
+  expected="hidden hidden hidden"
   [ "$buttons" = "$expected" ] || fail "$1: the window's buttons are at $buttons, not $expected"
 }
 capture() {
