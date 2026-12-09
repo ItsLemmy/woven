@@ -24,6 +24,20 @@ stamp() {
   date -u -d "$1" +%s 2> /dev/null || date -u -j -f %Y-%m-%dT%H:%M:%SZ "$1" +%s 2> /dev/null
 }
 
+# A step may open with "until=YYYY-MM-DD", the last day the line may stay:
+# it sets $until (empty when absent) and leaves the rest of the step in $step.
+until_of() {
+  until=
+  case $1 in
+  until=*)
+    until=${1%% *}
+    until=${until#until=}
+    case $1 in *" "*) step=${1#* } ;; *) step= ;; esac
+    ;;
+  *) step=$1 ;;
+  esac
+}
+
 known='' gave_up=''
 state_of() {
   case $known in
@@ -62,6 +76,7 @@ match)
       "$run@$session") ;;
       *) continue ;;
       esac
+      until_of "$step"
       step=$(squeeze "$step")
       case $said in
       "$step"*)
@@ -83,11 +98,12 @@ list)
   fi
   echo "Quarantined in $file: these run and show above, but their failures don't fail the check."
   echo
-  echo "| Run | Step | Issue | Since |"
-  echo "|---|---|---|---|"
+  echo "| Run | Step | Issue | Since | Until |"
+  echo "|---|---|---|---|---|"
   lines "$2" | while read -r name issue added step; do
+    until_of "$step"
     step=$(squeeze "$step" | tr '|' '/')
-    echo "| $name | ${step:-any} | [$issue](https://github.com/$repo/issues/${issue#\#}) | $added |"
+    echo "| $name | ${step:-any} | [$issue](https://github.com/$repo/issues/${issue#\#}) | $added | ${until:--} |"
   done
   ;;
 lint)
@@ -121,6 +137,12 @@ lint)
       set -- $line
       set +f
       name=${1:-} issue=${2:-} added=${3:-}
+      until_of "${4:-}"
+      case $until in
+      '') ;;
+      [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) day "$until" > /dev/null || bad "$file" "$n" "until= takes a real day, YYYY-MM-DD, not \"$until\"" ;;
+      *) bad "$file" "$n" "until= takes a day, YYYY-MM-DD, not \"$until\"" ;;
+      esac
       run=${name%%@*} session=
       case $name in *@*) session=${name#*@} ;; esac
       case "$os $run" in

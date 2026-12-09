@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod adversarial_tests;
 #[path = "../platform/linux/app_icons.rs"]
 pub mod app_icons;
 pub mod arc;
