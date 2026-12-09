@@ -158,6 +158,9 @@ void StretchOnResize(content::RenderWidgetHostView* view, bool stretch);
 
 std::optional<gfx::Rect> DialogFrame(views::Widget* widget);
 
+// App points in one Chromium DIP for this window: the text scale on Windows, 1 elsewhere.
+double PointsPerDip(views::Widget* widget);
+
 std::optional<std::pair<gfx::Rect, gfx::Rect>> DevToolsFrames(views::Widget* widget);
 
 views::Widget* PageDialog(views::Widget* widget);

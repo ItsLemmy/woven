@@ -573,6 +573,10 @@ source_set("page_dialog_take") {
   sources = [ "page_dialog_take.h" ]
 }
 
+source_set("app_scale") {
+  sources = [ "app_scale.h" ]
+}
+
 source_set("alt_tap_rule") {
   sources = [ "alt_tap_rule.h" ]
 }
@@ -1338,6 +1342,7 @@ source_set("browser_core") {
     ":dialog_take_back_rule",
     ":page_dialog_take",
     ":alt_tap_rule",
+    ":app_scale",
     ":overlay_lend",
     ":live_folder_rule",
     ":pinned_url",
@@ -1719,6 +1724,7 @@ source_set("browser_core") {
 test("browser_core_unittests") {
   sources = [
     "ad_block_carry_unittest.cc",
+    "app_scale_unittest.cc",
     "ad_block_list_check_unittest.cc",
     "ad_block_off_sites_unittest.cc",
     "grant_lists_unittest.cc",
@@ -1862,6 +1868,7 @@ test("browser_core_unittests") {
     ":dialog_take_back_rule",
     ":page_dialog_take",
     ":alt_tap_rule",
+    ":app_scale",
     ":overlay_lend",
     ":live_folder_rule",
     ":native_ad_block_lists",

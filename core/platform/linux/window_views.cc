@@ -1821,6 +1821,10 @@ void EndAppWindowTextInput(void* surface) {
   }
 }
 
+double PointsPerDip(views::Widget*) {
+  return 1;
+}
+
 std::optional<gfx::Rect> DialogFrame(views::Widget* widget) {
   for (views::Widget* dialog : views::Widget::GetAllOwnedWidgets(widget->GetNativeView())) {
     if (dialog->IsVisible()) {
