@@ -152,6 +152,7 @@ pub mod shell;
 pub mod site_controls;
 pub mod space_icon;
 pub mod suggestions;
+pub mod t3_code_handoff;
 pub mod tab_switcher;
 pub use woven_text_input as text_input;
 pub mod theme;
