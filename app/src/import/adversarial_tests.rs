@@ -337,11 +337,11 @@ fn chromium_bookmarks_pass_on_only_web_addresses_even_when_huge() {
 #[test]
 fn deep_nesting_does_not_overflow_any_reader() {
     for depth in [65, 130, 600, 5000] {
-        let folders = (0..depth).fold(
-            json!({"type": "url", "name": "deep", "url": "https://deep.example/"}),
-            |inner, n| json!({"type": "folder", "name": format!("f{n}"), "children": [inner]}),
+        let chrome = format!(
+            "{{\"roots\":{{\"bookmark_bar\":{{\"children\":[{}{{\"type\":\"url\",\"name\":\"deep\",\"url\":\"https://deep.example/\"}}{}]}}}}}}",
+            "{\"type\":\"folder\",\"name\":\"f\",\"children\":[".repeat(depth),
+            "]}".repeat(depth)
         );
-        let chrome = json!({"roots": {"bookmark_bar": {"children": [folders]}}}).to_string();
 
         let netscape = format!(
             "<!DOCTYPE NETSCAPE-Bookmark-file-1><DL>{}<DT><A HREF=\"https://deep.example/\">deep</A>{}</DL>",
