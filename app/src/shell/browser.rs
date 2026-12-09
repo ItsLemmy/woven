@@ -303,7 +303,7 @@ pub trait Browser {
     fn set_space_color(&self, space: u64, color: Option<u32>, cx: &mut App);
     fn set_space_icon(&self, space: u64, icon: &str, cx: &mut App);
     fn set_space_theme(&self, space: u64, theme: &str, cx: &mut App);
-    fn set_space_profile(&self, space: u64, profile: u64, cx: &mut App);
+    fn set_space_profile(&self, space: u64, profile: u64, cx: &mut App) -> bool;
     fn create_profile(&self, name: &str, cx: &mut App) -> u64;
     fn rename_profile(&self, profile: u64, name: &str, cx: &mut App);
     fn import_host(&self) -> Rc<dyn crate::import::Host>;
