@@ -15,8 +15,9 @@ use gpui::{
 };
 use woven_ui::field::{
     self, ADDRESS_TOP, CHIP, CHIP_GAP, CHIPS_GAP, COMPOSER_DOCK, Composer, ComposerState, Effort,
-    FieldAction, FieldAnchor, FieldHost, FieldMode, ModelChoice, OneField, PANEL_GAP, Placement,
-    SUGGESTION_PAD, SUGGESTION_ROW, SUGGESTIONS, Submit, Suggestion, TREFOIL, TREFOIL_GAP,
+    FieldAction, FieldAnchor, FieldCommand, FieldHost, FieldMode, ModelChoice, OneField, PANEL_GAP,
+    Placement, SUGGESTION_PAD, SUGGESTION_ROW, SUGGESTIONS, Submit, Suggestion, TREFOIL,
+    TREFOIL_GAP,
 };
 use woven_ui::handoff::Move;
 use woven_ui::layout::Rect;
@@ -139,8 +140,64 @@ pub(super) fn suggestions(rows: &[Row]) -> Vec<Suggestion> {
                 false => row.text.as_ref().into(),
             },
             url: row.url.as_str().into(),
+            command: None,
         })
         .collect()
+}
+
+fn t3_gate(private: bool) -> browser::t3_code_handoff::Gate {
+    browser::t3_code_handoff::Gate {
+        t3_code_on: false,
+        command_on: false,
+        private,
+        installed: false,
+    }
+}
+
+pub(super) fn with_commands(
+    mut rows: Vec<Suggestion>,
+    typed: &str,
+    gate: browser::t3_code_handoff::Gate,
+) -> Vec<Suggestion> {
+    use browser::t3_code_handoff::{COMMAND_DETAIL, COMMAND_TITLE, matches};
+    if gate.shown() && matches(typed) {
+        rows.insert(
+            0,
+            Suggestion {
+                title: COMMAND_TITLE.into(),
+                url: COMMAND_DETAIL.into(),
+                command: Some(FieldCommand::SendToT3Code),
+            },
+        );
+        rows.truncate(SUGGESTIONS);
+    }
+    rows
+}
+
+fn send_to_t3_code(window: bc_safe::Id, tab: u64, cx: &mut App) {
+    use browser::t3_code_handoff::{CUT_NOTE, link};
+    let private = super::live(window).is_some_and(|(shell, ..)| shell.read(cx).private());
+    if !t3_gate(private).shown() {
+        return;
+    }
+    let Some(snapshot) = super::snapshot_of(window, cx) else {
+        return;
+    };
+    let Some(page) = snapshot.tabs.iter().find(|page| page.id == tab) else {
+        return;
+    };
+    let Some(made) = link(&page.url, &page.title, None) else {
+        return;
+    };
+    log!(
+        "browser: ui2 sends a page to T3 Code{}",
+        if made.cut {
+            format!(" ({CUT_NOTE})")
+        } else {
+            String::new()
+        }
+    );
+    cx.open_url(&made.href);
 }
 
 fn models(cx: &App) -> Vec<ModelChoice> {
@@ -532,6 +589,9 @@ impl FieldHost for FieldGlue {
                     Navigator::select_tab(engine.as_ref(), pinned, cx);
                 }
             }
+            FieldAction::Command(FieldCommand::SendToT3Code) => {
+                send_to_t3_code(window, tab, cx);
+            }
             FieldAction::ConnectProvider => {
                 let handle = modal();
                 cx.defer(move |cx| {
@@ -835,7 +895,9 @@ pub(crate) fn suggested(text: String, rows: Vec<Row>, cx: &mut App) {
         if !matches!(modal.shown, Some(Shown::Field { .. })) || text != modal.typed {
             return;
         }
-        let rows = suggestions(&rows);
+        let private = super::live(modal.shown.map_or(0, |shown| shown.window()))
+            .is_some_and(|(shell, ..)| shell.read(cx).private());
+        let rows = with_commands(suggestions(&rows), &text, t3_gate(private));
         modal.suggested = rows.len();
         modal
             .field
@@ -1132,5 +1194,72 @@ mod tests {
             Some("task-2")
         );
         assert!(agent_named(&agents, "Nobody").is_none());
+    }
+
+    fn open_gate() -> browser::t3_code_handoff::Gate {
+        browser::t3_code_handoff::Gate {
+            t3_code_on: true,
+            command_on: true,
+            private: false,
+            installed: true,
+        }
+    }
+
+    fn page(at: usize) -> Suggestion {
+        Suggestion {
+            title: format!("page {at}").into(),
+            url: format!("https://example.com/{at}").into(),
+            command: None,
+        }
+    }
+
+    #[test]
+    fn the_t3_code_command_leads_the_rows_when_typed_and_allowed() {
+        let rows = with_commands(vec![page(1), page(2)], "send to t3", open_gate());
+        assert_eq!(rows[0].command, Some(FieldCommand::SendToT3Code));
+        assert_eq!(&*rows[0].title, "Send to T3 Code");
+        assert_eq!(&*rows[0].url, "This page and your selection");
+        assert_eq!(rows.len(), 3);
+    }
+
+    #[test]
+    fn the_command_never_pushes_the_rows_past_the_limit() {
+        let full: Vec<_> = (0..SUGGESTIONS).map(page).collect();
+        let rows = with_commands(full, "t3 code", open_gate());
+        assert_eq!(rows.len(), SUGGESTIONS);
+        assert!(rows[0].command.is_some());
+    }
+
+    #[test]
+    fn the_command_is_absent_unless_found_and_allowed() {
+        let gate = open_gate();
+        let none = with_commands(vec![page(1)], "weather", gate);
+        assert!(none.iter().all(|row| row.command.is_none()));
+        for closed in [
+            browser::t3_code_handoff::Gate {
+                t3_code_on: false,
+                ..gate
+            },
+            browser::t3_code_handoff::Gate {
+                command_on: false,
+                ..gate
+            },
+            browser::t3_code_handoff::Gate {
+                installed: false,
+                ..gate
+            },
+            browser::t3_code_handoff::Gate {
+                private: true,
+                ..gate
+            },
+        ] {
+            let rows = with_commands(vec![page(1)], "send to t3 code", closed);
+            assert!(rows.iter().all(|row| row.command.is_none()), "{closed:?}");
+        }
+    }
+
+    #[test]
+    fn the_gate_is_closed_until_the_switches_land() {
+        assert!(!t3_gate(false).shown());
     }
 }
