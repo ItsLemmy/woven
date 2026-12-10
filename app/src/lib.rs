@@ -112,6 +112,7 @@ pub mod hold;
 pub mod hover_intent;
 pub mod import;
 pub mod kept;
+pub mod key_trace;
 pub mod keyboard_ring;
 pub mod launch;
 pub mod launch_picture;
