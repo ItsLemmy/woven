@@ -584,6 +584,7 @@ unsafe extern "C" fn started(_: *mut c_void) {
         translate_host::read_always(cx);
         give_host_appearance(shell::app_appearance(cx));
         shell::bind_keys(cx);
+        browser::key_trace::watch(cx);
         browser::text_input::bind_keys(cx);
         woven_ui::skin::init(cx);
         #[cfg(target_os = "linux")]
