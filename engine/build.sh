@@ -12,6 +12,7 @@ case ${1:-} in -*) echo "usage: build.sh [dev] [target ...]" >&2 && exit 2 ;; es
 . ./tree.sh
 apply_series .deps/src mac
 ninja -C "$out" build.ninja >/dev/null
+sccache_build_env "$out/args.gn"
 export PYTHON_CPU_COUNT=2
 jobs=${BUILD_JOBS:-$(($(sysctl -n hw.memsize) / (3 << 30)))}
 # The app binds to its own checkout's core/public/browser_core.h, and its build checks that the

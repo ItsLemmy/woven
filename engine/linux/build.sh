@@ -8,6 +8,7 @@ targets=("${@:2}")
 apply_series "$1/src"
 [ -f "$out/build.ninja" ] || (cd "$1/src" && out/Default/gn gen out/Default)
 ninja -C "$out" build.ninja >/dev/null
+sccache_build_env "$out/args.gn"
 export PYTHON_CPU_COUNT=2 RUSTC_BOOTSTRAP=1
 export RUSTFLAGS="${RUSTFLAGS:-} -Clink-args=-Wl,-z,origin -Clink-args=-Wl,-rpath,\$ORIGIN/../lib"
 jobs=${BUILD_JOBS:-$(($(awk '/^MemTotal:/ { print $2 }' /proc/meminfo) / (3 << 20)))}

@@ -28,6 +28,13 @@ on:
         type: choice
         options: [engine-linux, engine-windows-cross, engine-mac, engine-windows, core-tests, point-release]
         default: engine-linux
+      profile:
+        description: >-
+          Build profile of the engine jobs (engine/tree.sh): fast skips LTO, PGO and symbols; official is
+          what a release engine is. auto is official on engine-build/batch-* and fast anywhere else.
+        type: choice
+        options: [auto, official, fast]
+        default: auto
       yielded:
         description: Set by tools/engine-yield.sh on a lane's retry after it gave the runner to a release.
         type: boolean
@@ -49,6 +56,12 @@ on:
         description: engine-windows compiles only the core's own files
         type: boolean
         default: false
+
+env:
+  ENGINE_PROFILE: >-
+    ${{ (inputs.profile == 'official' || inputs.profile == 'fast') && inputs.profile
+    || startsWith(github.ref, 'refs/heads/engine-build/batch-') && 'official' || 'fast' }}
+  ILO_SCCACHE: ${{ vars.ILO_SCCACHE }}
 
 concurrency:
   group: >-
@@ -214,6 +227,11 @@ jobs:
           [ -n "${ILO_ENGINE_ROOT:-}" ] || { echo "The runner doesn't set ILO_ENGINE_ROOT."; exit 1; }
           engine/linux/prepare.sh "$ILO_ENGINE_ROOT/linux"
       - name: Build
+        env:
+          SCCACHE_BUCKET: ${{ secrets.SCCACHE_BUCKET }}
+          SCCACHE_ENDPOINT: ${{ secrets.SCCACHE_ENDPOINT }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.SCCACHE_AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SCCACHE_AWS_SECRET_ACCESS_KEY }}
         run: |
           peak=$RUNNER_TEMP/link-peak
           echo 0 >"$peak"
@@ -229,6 +247,9 @@ jobs:
             "$ILO_ENGINE_ROOT/linux/src/out/Default/.ninja_log")
           gb=$(awk '{ printf "%.1f", $1 / 1048576 }' "$peak")
           echo "chrome's last link: $link s, at most $gb GB" | tee -a "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        name: sccache stats
+        run: . engine/tree.sh && sccache_summary "$ILO_ENGINE_ROOT/linux/src/out/Default/args.gn"
       - name: Test the core
         run: engine/linux/test.sh "$ILO_ENGINE_ROOT/linux"
       - id: core
@@ -253,14 +274,27 @@ jobs:
         run: |
           repo=$(git config -f engine/prebuilt.ini prebuilt.repository)
           repo=${repo#https://github.com/}
-          tag=engine-linux-${GITHUB_SHA::12}
           tag_ucl=$(. engine/tree.sh && platform_stamp ungoogled-chromium-portablelinux \
             "$(git config -f engine/pins.ini ungoogled-chromium-portablelinux.tag)")
-          gh release view "$tag" -R "$repo" >/dev/null 2>&1 ||
+          tag=engine-linux-${GITHUB_SHA::12}
+          # A fast engine (ENGINE_PROFILE) is for lanes: it never replaces a release's engine, and has no
+          # core-key tag, which is what ENGINE_FETCH_STRICT, so every release, takes.
+          there=true
+          gh release view "$tag" -R "$repo" >/dev/null 2>&1 || there=false
+          if [ "$there" = false ]; then
             gh release create "$tag" -R "$repo" --target main --title "Linux engine ${GITHUB_SHA::12}" --latest=false \
-              --notes "The Linux engine (ungoogled-chromium-portablelinux $tag_ucl, x64) built from $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA, which holds its source."
-          gh release upload "$tag" -R "$repo" --clobber "$RUNNER_TEMP/Chromium-linux-x64.tar.xz" "$RUNNER_TEMP/Chromium-linux-x64.tar.xz.sha256"
-          tools/engine-key-publish.sh linux
+              --notes "The Linux engine (ungoogled-chromium-portablelinux $tag_ucl, x64, $ENGINE_PROFILE profile) built from $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA, which holds its source."
+          fi
+          if [ "$ENGINE_PROFILE" = official ] || [ "$there" = false ]; then
+            gh release upload "$tag" -R "$repo" --clobber "$RUNNER_TEMP/Chromium-linux-x64.tar.xz" "$RUNNER_TEMP/Chromium-linux-x64.tar.xz.sha256"
+          else
+            echo "::notice::$tag already has its engine, so this fast build's isn't uploaded over it." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ "$ENGINE_PROFILE" = official ]; then
+            tools/engine-key-publish.sh linux
+          else
+            echo "::notice::The $ENGINE_PROFILE profile's engine has no core-key tag, so releases don't take it." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
           rm "$RUNNER_TEMP"/Chromium-linux-x64.tar.xz*
 
   windows-cross-changes:
@@ -352,6 +386,11 @@ jobs:
           ILO_WIN_TOOLCHAIN=$ILO_ENGINE_ROOT/windows-toolchain \
             engine/windows/cross/prepare.sh "$ILO_ENGINE_ROOT/windows"
       - name: Build
+        env:
+          SCCACHE_BUCKET: ${{ secrets.SCCACHE_BUCKET }}
+          SCCACHE_ENDPOINT: ${{ secrets.SCCACHE_ENDPOINT }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.SCCACHE_AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SCCACHE_AWS_SECRET_ACCESS_KEY }}
         run: |
           peak=$RUNNER_TEMP/link-peak
           echo 0 >"$peak"
@@ -367,6 +406,9 @@ jobs:
             "$ILO_ENGINE_ROOT/windows/src/out/Default/.ninja_log")
           gb=$(awk '{ printf "%.1f", $1 / 1048576 }' "$peak")
           echo "chrome.dll's last link: $link s, at most $gb GB" | tee -a "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        name: sccache stats
+        run: . engine/tree.sh && sccache_summary "$ILO_ENGINE_ROOT/windows/src/out/Default/args.gn"
       - name: Package
         run: |
           engine/windows/cross/package.sh "$ILO_ENGINE_ROOT/windows" "$RUNNER_TEMP/Chromium-windows-x64.zip"
@@ -378,12 +420,25 @@ jobs:
           repo=${repo#https://github.com/}
           tag=engine-windows-${GITHUB_SHA::12}
           tag_ucw=$(git config -f engine/pins.ini ungoogled-chromium-windows.tag)
-          gh release view "$tag" -R "$repo" >/dev/null 2>&1 ||
+          # A fast engine (ENGINE_PROFILE) is for lanes: it never replaces a release's engine, and has no
+          # core-key tag, which is what ENGINE_FETCH_STRICT, so every release, takes.
+          there=true
+          gh release view "$tag" -R "$repo" >/dev/null 2>&1 || there=false
+          if [ "$there" = false ]; then
             gh release create "$tag" -R "$repo" --target main --title "Windows engine ${GITHUB_SHA::12}" --latest=false \
-              --notes "The Windows engine (ungoogled-chromium-windows $tag_ucw, x64, cross-compiled) built from $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA, which holds its source."
-          gh release upload "$tag" -R "$repo" --clobber "$RUNNER_TEMP"/Chromium-windows-x64.zip "$RUNNER_TEMP"/Chromium-windows-x64.zip.sha256 \
-            "$RUNNER_TEMP"/Chromium-windows-x64-symbols.zip "$RUNNER_TEMP"/Chromium-windows-x64-symbols.zip.sha256
-          tools/engine-key-publish.sh windows
+              --notes "The Windows engine (ungoogled-chromium-windows $tag_ucw, x64, cross-compiled, $ENGINE_PROFILE profile) built from $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA, which holds its source."
+          fi
+          if [ "$ENGINE_PROFILE" = official ] || [ "$there" = false ]; then
+            gh release upload "$tag" -R "$repo" --clobber "$RUNNER_TEMP"/Chromium-windows-x64.zip "$RUNNER_TEMP"/Chromium-windows-x64.zip.sha256 \
+              "$RUNNER_TEMP"/Chromium-windows-x64-symbols.zip "$RUNNER_TEMP"/Chromium-windows-x64-symbols.zip.sha256
+          else
+            echo "::notice::$tag already has its engine, so this fast build's isn't uploaded over it." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ "$ENGINE_PROFILE" = official ]; then
+            tools/engine-key-publish.sh windows
+          else
+            echo "::notice::The $ENGINE_PROFILE profile's engine has no core-key tag, so releases don't take it." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
           rm "$RUNNER_TEMP"/Chromium-windows-x64*.zip*
 
       - id: core
@@ -535,6 +590,10 @@ jobs:
         env:
           NINJA_STATUS: '[%f/%t] '
           BUILD_JOBS: '4'
+          SCCACHE_BUCKET: ${{ secrets.SCCACHE_BUCKET }}
+          SCCACHE_ENDPOINT: ${{ secrets.SCCACHE_ENDPOINT }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.SCCACHE_AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SCCACHE_AWS_SECRET_ACCESS_KEY }}
         run: |
           engine/setup.sh update
           log=$RUNNER_TEMP/ninja.log
@@ -563,6 +622,9 @@ jobs:
             "$(git config -f engine/pins.ini chromium.version)" "$STAGE" "$GITHUB_RUN_ID" "$finished" \
             >engine/.deps/tree.txt
 
+      - if: always()
+        name: sccache stats
+        run: . engine/tree.sh && sccache_summary engine/.deps/src/out/Release/args.gn
       - if: steps.stage.outputs.finished == 'true'
         run: |
           mkdir -p "$RUNNER_TEMP/engine"
@@ -727,7 +789,11 @@ jobs:
         with:
           name: engine-mac-core
           path: ${{ runner.temp }}/core
-      - name: Publish
+      - if: ${{ env.ENGINE_PROFILE != 'official' }}
+        run: |
+          echo "::notice::This engine is the $ENGINE_PROFILE profile's, so it stays the engine-mac artifact, and no release has it: a release keeps the first engine uploaded to it. Dispatch with profile=official to publish." | tee -a "$GITHUB_STEP_SUMMARY"
+      - if: ${{ env.ENGINE_PROFILE == 'official' }}
+        name: Publish
         env:
           GH_TOKEN: ${{ secrets.ENGINE_RELEASE_TOKEN }}
         run: |
