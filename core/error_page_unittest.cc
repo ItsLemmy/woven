@@ -14,7 +14,9 @@ TEST(ErrorPageTest, TheNetErrorPageCarriesChromiumsStringsAsData) {
   strings.Set("isOfflineError", true);
   std::string html = ErrorPageHtml(strings);
   EXPECT_NE(html.find("<title>&lt;script&gt;</title>"), std::string::npos);
-  EXPECT_NE(html.find("\\u003cscript>"), std::string::npos);
+  // Chromium's JSON writer escapes < as \u003C, so no string ends the page's own <script>.
+  EXPECT_NE(html.find("\\u003Cscript>"), std::string::npos);
+  EXPECT_EQ(html.find("\"<script>"), std::string::npos);
   EXPECT_NE(html.find("mask=\"url(#woven-error-mark)\""), std::string::npos);
   EXPECT_EQ(html.find("Press Space"), std::string::npos);
 }

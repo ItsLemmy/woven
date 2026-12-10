@@ -108,14 +108,20 @@ export SDKROOT=$sdk
 mkdir -p "$out" "$(dirname "$gn")"
 cd "$src"
 [ -x "$gn" ] || ./tools/gn/bootstrap/bootstrap.py -o "$gn" --skip-generate-buildfiles
+crubit=third_party/rust-toolchain/crubit/bin/cc_bindings_from_rs
 if [ -n "$update" ] && [ -x "$live/third_party/rust-toolchain/bin/bindgen" ] &&
   [ -e "$live/third_party/rust-toolchain/lib/libclang.dylib" ] &&
   cmp -s "$live_ucm/downloads-arm64.ini" "$ucm/downloads-arm64.ini" &&
   cmp -s "$live_ucm/downloads-arm64-rustlib.ini" "$ucm/downloads-arm64-rustlib.ini"; then
   cp -p "$live/third_party/rust-toolchain/bin/bindgen" third_party/rust-toolchain/bin/
   cp -p "$live/third_party/rust-toolchain/lib/libclang.dylib" third_party/rust-toolchain/lib/
+  if [ -x "$live/$crubit" ]; then
+    mkdir -p "$(dirname "$crubit")"
+    cp -p "$live/$crubit" "$crubit"
+  fi
 fi
 [ -x third_party/rust-toolchain/bin/bindgen ] || ./tools/rust/build_bindgen.py --skip-test
+[ -x "$crubit" ] || "$ucm/build_crubit.sh"
 cd "$engine"
 
 esbuild_version=$(esbuild --version)

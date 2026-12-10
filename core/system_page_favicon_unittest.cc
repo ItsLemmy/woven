@@ -1,7 +1,8 @@
 // A page in Safari's engine with no icon of its own shows its site's kept icon (#3500). The core
 // asks the profile's favicons with `fallback_to_host` (Tab::FetchSystemPageFavicon), which Chromium
 // answers with FaviconDatabase::FindBestPageURLForHost. This locks in what that lookup matches: a
-// kept page of the same site on its default port, and not one on another port.
+// kept page of the same site on its default port, and not one on another port. The lookup matches
+// the host alone, so a page on another port still finds the default port's icon.
 
 #include <optional>
 #include <utility>
@@ -47,9 +48,10 @@ TEST_F(SystemPageFaviconTest, APageOfTheSiteOnItsDefaultPortFindsTheKeptIcon) {
   EXPECT_EQ(GURL("http://example.com/a"), found->first);
 }
 
-TEST_F(SystemPageFaviconTest, APageOnAnotherPortDoesNotFindTheKeptIcon) {
-  Keep(GURL("http://example.com/a"));
-  EXPECT_TRUE(!Find(GURL("http://example.com:8080/b")).has_value());
+TEST_F(SystemPageFaviconTest, AKeptPageOnAnotherPortIsNotFound) {
+  Keep(GURL("http://example.com:8080/a"));
+  EXPECT_FALSE(Find(GURL("http://example.com/b")).has_value());
+  EXPECT_FALSE(Find(GURL("http://example.com:8080/b")).has_value());
 }
 
 }  // namespace

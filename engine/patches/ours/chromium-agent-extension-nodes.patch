@@ -47,7 +47,7 @@ for each node.
      scoped_refptr<SecurityOrigin> security_origin) {
 --- a/third_party/blink/renderer/core/dom/node.h
 +++ b/third_party/blink/renderer/core/dom/node.h
-@@ -653,6 +653,12 @@
+@@ -650,6 +650,12 @@
      return GetFlag(kChildNeedsStyleRecalcFlag);
    }
    bool IsLink() const { return GetFlag(kIsLinkFlag); }
@@ -60,23 +60,23 @@ for each node.
    bool IsEditingText() const {
      DCHECK(IsTextNode());
      return GetFlag(kHasNameOrIsEditingTextFlag);
-@@ -1288,9 +1294,12 @@
+@@ -1281,9 +1287,12 @@
      // GetShadowRoot() can be inlined by the compiler; see crbug.com/465839474.
-     kHasShadowRootFlag = 1u << 30,
+     kHasShadowRootFlag = 1u << 29,
  
 +    // browser_core: made while an extension's content script ran.
 +    kMadeByExtensionFlag = 1u << 31,
 +
      kDefaultNodeFlags = kIsFinishedParsingChildrenFlag,
  
--    // 1 bit(s) remaining.
-+    // 0 bit(s) remaining.
+-    // 2 bit(s) remaining.
++    // 1 bit(s) remaining.
    };
  
    ALWAYS_INLINE bool GetFlag(NodeFlags mask) const {
 --- a/third_party/blink/renderer/core/dom/node.cc
 +++ b/third_party/blink/renderer/core/dom/node.cc
-@@ -148,6 +148,13 @@
+@@ -149,6 +149,13 @@
  #include "third_party/blink/renderer/platform/bindings/dom_data_store.h"
  #include "third_party/blink/renderer/platform/bindings/exception_state.h"
  #include "third_party/blink/renderer/platform/bindings/v8_dom_wrapper.h"
@@ -90,7 +90,7 @@ for each node.
  #include "third_party/blink/renderer/platform/graphics/dom_node_id.h"
  #include "third_party/blink/renderer/platform/heap/collection_support/heap_hash_set.h"
  #include "third_party/blink/renderer/platform/heap/garbage_collected.h"
-@@ -332,6 +339,36 @@
+@@ -333,6 +340,36 @@
  }
  #endif
  
@@ -127,7 +127,7 @@ for each node.
  Node::Node(TreeScope* tree_scope, ConstructionType type)
      : node_flags_(type),
        tree_scope_(tree_scope),
-@@ -345,6 +382,14 @@
+@@ -346,6 +383,14 @@
    LiveNodeSet().insert(this);
  #endif
    InstanceCounters::IncrementCounter(InstanceCounters::kNodeCounter);
@@ -142,7 +142,7 @@ for each node.
    // Document is required for probe sink.
    if (tree_scope_)
      probe::NodeCreated(this);
-@@ -354,6 +399,15 @@
+@@ -355,6 +400,15 @@
    InstanceCounters::DecrementCounter(InstanceCounters::kNodeCounter);
  }
  
@@ -181,7 +181,7 @@ for each node.
    if (parent) {
 --- a/third_party/blink/renderer/modules/accessibility/ax_object.cc
 +++ b/third_party/blink/renderer/modules/accessibility/ax_object.cc
-@@ -1198,6 +1198,15 @@
+@@ -1237,6 +1237,15 @@
    }
    node_data->id = AXObjectID();
  

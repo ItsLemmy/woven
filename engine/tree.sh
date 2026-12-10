@@ -47,6 +47,11 @@ LOGOS
   rm -f "$png"
 }
 
+portablelinux_rustup() {
+  export RUSTUP_HOME=$1/rustup CARGO_HOME=$1/rustup PATH=$1/rustup/bin:$PATH
+  [ -x "$1/rustup/bin/rustc" ] || install_rustup
+}
+
 rebased_platform() {
   local tag
   tag=$(git config -f "$engine/pins.ini" "$1.tag") || return 1

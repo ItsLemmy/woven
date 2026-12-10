@@ -499,7 +499,7 @@ void MakeHeldBy(Space& space, NavigateParams& params) {
     create.opener_id = params.opener->GetGlobalId();
   }
   create.opened_by_another_window = params.opened_by_another_window;
-  create.initially_hidden = params.disposition == WindowOpenDisposition::NEW_BACKGROUND_TAB;
+  create.initially_hidden = params.disposition == WindowOpenDisposition::kNewBackgroundTab;
 #if defined(USE_AURA)
   if (params.browser->GetWindow() && params.browser->GetWindow()->GetNativeWindow()) {
     create.context = params.browser->GetWindow()->GetNativeWindow();
@@ -985,10 +985,10 @@ Window* Window::ForUnplaced(const NavigateParams& params) {
     return nullptr;
   }
   switch (params.disposition) {
-    case WindowOpenDisposition::NEW_FOREGROUND_TAB:
-    case WindowOpenDisposition::NEW_BACKGROUND_TAB:
-    case WindowOpenDisposition::NEW_WINDOW:
-    case WindowOpenDisposition::NEW_POPUP:
+    case WindowOpenDisposition::kNewForegroundTab:
+    case WindowOpenDisposition::kNewBackgroundTab:
+    case WindowOpenDisposition::kNewWindow:
+    case WindowOpenDisposition::kNewPopup:
       break;
     default:
       return nullptr;
@@ -1021,12 +1021,12 @@ void Window::AdjustNavigate(NavigateParams& params) {
   window->popup_.reset();
   window->popup_placed_ = false;
   if (params.started_from_context_menu &&
-      (params.disposition == WindowOpenDisposition::NEW_WINDOW ||
-       params.disposition == WindowOpenDisposition::OFF_THE_RECORD)) {
+      (params.disposition == WindowOpenDisposition::kNewWindow ||
+       params.disposition == WindowOpenDisposition::kOffTheRecord)) {
     Profile* profile = params.browser->GetProfile();
     const bool private_window = profile->IsOffTheRecord() ||
-                                params.disposition == WindowOpenDisposition::OFF_THE_RECORD;
-    params.disposition = WindowOpenDisposition::IGNORE_ACTION;
+                                params.disposition == WindowOpenDisposition::kOffTheRecord;
+    params.disposition = WindowOpenDisposition::kIgnoreAction;
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE,
         base::BindOnce(
@@ -1043,10 +1043,10 @@ void Window::AdjustNavigate(NavigateParams& params) {
   }
   Tab* source = params.source_contents ? Tab::FromWebContents(params.source_contents) : nullptr;
 #if BUILDFLAG(IS_LINUX)
-  if (source && params.disposition == WindowOpenDisposition::NEW_WINDOW &&
+  if (source && params.disposition == WindowOpenDisposition::kNewWindow &&
       !params.started_from_context_menu && params.user_gesture && !params.contents_to_insert &&
       !params.post_data && source->last_press_held_alt()) {
-    params.disposition = WindowOpenDisposition::NEW_SPLIT_VIEW;
+    params.disposition = WindowOpenDisposition::kNewSplitView;
   }
 #endif
   const bc_id source_id = source ? Tab::IdOf(params.source_contents) : 0;
@@ -1054,18 +1054,18 @@ void Window::AdjustNavigate(NavigateParams& params) {
   const bool for_agent = source_space && source_space->agent() && !Showing(source_id);
   if (source && params.contents_to_insert) {
     HoldPopup(params.contents_to_insert.get(), params.source_contents, params.url,
-              params.disposition == WindowOpenDisposition::NEW_FOREGROUND_TAB ||
-                  params.disposition == WindowOpenDisposition::NEW_POPUP,
+              params.disposition == WindowOpenDisposition::kNewForegroundTab ||
+                  params.disposition == WindowOpenDisposition::kNewPopup,
               source_space && source_space->agent());
   }
   window->agent_opener_ = 0;
   window->agents_source_ = 0;
-  if (for_agent && (params.disposition == WindowOpenDisposition::NEW_FOREGROUND_TAB ||
-                    params.disposition == WindowOpenDisposition::NEW_BACKGROUND_TAB ||
-                    params.disposition == WindowOpenDisposition::NEW_POPUP ||
-                    params.disposition == WindowOpenDisposition::NEW_WINDOW ||
-                    params.disposition == WindowOpenDisposition::NEW_SPLIT_VIEW)) {
-    params.disposition = WindowOpenDisposition::NEW_BACKGROUND_TAB;
+  if (for_agent && (params.disposition == WindowOpenDisposition::kNewForegroundTab ||
+                    params.disposition == WindowOpenDisposition::kNewBackgroundTab ||
+                    params.disposition == WindowOpenDisposition::kNewPopup ||
+                    params.disposition == WindowOpenDisposition::kNewWindow ||
+                    params.disposition == WindowOpenDisposition::kNewSplitView)) {
+    params.disposition = WindowOpenDisposition::kNewBackgroundTab;
     params.window_action = NavigateParams::WindowAction::kNoAction;
     window->agent_opener_ = source_id;
     window->ForgetNextTabsOpenerSoon();
@@ -1080,13 +1080,13 @@ void Window::AdjustNavigate(NavigateParams& params) {
   }
   Profile* clicked_in = params.browser->GetProfile();
   const bool little_click = source &&
-                            params.disposition == WindowOpenDisposition::NEW_SPLIT_VIEW &&
+                            params.disposition == WindowOpenDisposition::kNewSplitView &&
                             source->last_press_held_command() &&
                             !params.started_from_context_menu && !clicked_in->IsOffTheRecord();
   if (little_click && !UserSettings().little_windows) {
-    params.disposition = WindowOpenDisposition::NEW_BACKGROUND_TAB;
+    params.disposition = WindowOpenDisposition::kNewBackgroundTab;
   } else if (little_click && Host().window_open_little) {
-    params.disposition = WindowOpenDisposition::IGNORE_ACTION;
+    params.disposition = WindowOpenDisposition::kIgnoreAction;
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(
                        [](base::WeakPtr<Window> window, const std::string& url, bc_id profile_id) {
@@ -1099,7 +1099,7 @@ void Window::AdjustNavigate(NavigateParams& params) {
                        ProfileId(DirOf(clicked_in))));
     return;
   }
-  if (source && params.disposition == WindowOpenDisposition::NEW_WINDOW &&
+  if (source && params.disposition == WindowOpenDisposition::kNewWindow &&
       !params.started_from_context_menu && params.user_gesture && !params.contents_to_insert &&
       !params.post_data && params.url.SchemeIsHTTPOrHTTPS() && Host().tab_link_to_preview &&
       !RefusesInAgentSpace(agent_space_rule::Ask::kLinkPreview, params.source_contents)) {
@@ -1107,13 +1107,13 @@ void Window::AdjustNavigate(NavigateParams& params) {
     if (Host().tab_link_to_preview(Host().context, Tab::IdOf(params.source_contents),
                                    params.url.spec().c_str(), click.x(), click.y())) {
       source->link_preview_ask().Keep(params.url.spec());
-      params.disposition = WindowOpenDisposition::IGNORE_ACTION;
+      params.disposition = WindowOpenDisposition::kIgnoreAction;
       return;
     }
   }
-  const bool split = source && params.disposition == WindowOpenDisposition::NEW_SPLIT_VIEW;
+  const bool split = source && params.disposition == WindowOpenDisposition::kNewSplitView;
   window->split_with_ = split ? Tab::IdOf(params.source_contents) : 0;
-  if (source && params.disposition == WindowOpenDisposition::NEW_POPUP) {
+  if (source && params.disposition == WindowOpenDisposition::kNewPopup) {
     const blink::mojom::WindowFeatures& features = params.window_features;
     const gfx::Rect& asked = features.bounds;
     window->popup_ = bc_rect{
@@ -1122,13 +1122,13 @@ void Window::AdjustNavigate(NavigateParams& params) {
         features.has_height ? static_cast<double>(asked.height()) : 0.};
     window->popup_placed_ = features.has_x && features.has_y;
   }
-  if (split || params.disposition == WindowOpenDisposition::NEW_POPUP ||
-      params.disposition == WindowOpenDisposition::NEW_WINDOW) {
-    params.disposition = WindowOpenDisposition::NEW_FOREGROUND_TAB;
+  if (split || params.disposition == WindowOpenDisposition::kNewPopup ||
+      params.disposition == WindowOpenDisposition::kNewWindow) {
+    params.disposition = WindowOpenDisposition::kNewForegroundTab;
   }
   if (params.url.SchemeIs(content::kChromeUIScheme) &&
       params.url.host() == chrome::kChromeUIDownloadsHost) {
-    params.disposition = WindowOpenDisposition::IGNORE_ACTION;
+    params.disposition = WindowOpenDisposition::kIgnoreAction;
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(
                        [](base::WeakPtr<Window> window) {
@@ -1139,8 +1139,8 @@ void Window::AdjustNavigate(NavigateParams& params) {
                        window->weak_factory_.GetWeakPtr()));
   }
   if (source_space && source_space->agent() && !params.contents_to_insert &&
-      (params.disposition == WindowOpenDisposition::NEW_FOREGROUND_TAB ||
-       params.disposition == WindowOpenDisposition::NEW_BACKGROUND_TAB)) {
+      (params.disposition == WindowOpenDisposition::kNewForegroundTab ||
+       params.disposition == WindowOpenDisposition::kNewBackgroundTab)) {
     if (!params.url.is_empty() && !params.url.SchemeIs(url::kAboutScheme) &&
         !params.url.SchemeIs(content::kChromeUIScheme)) {
       MakeHeldBy(*Space::Holding(source_id), params);
@@ -2067,7 +2067,7 @@ content::WebContents* Window::OpenTab(Profile* profile,
     return nullptr;
   }
   NavigateParams params(browser, url, ui::PAGE_TRANSITION_TYPED);
-  params.disposition = WindowOpenDisposition::NEW_BACKGROUND_TAB;
+  params.disposition = WindowOpenDisposition::kNewBackgroundTab;
   params.url_typed_with_http_scheme = typed_http;
   if (when_shown && url.SchemeIsHTTPOrHTTPS()) {
     return OpenBehind(params);
@@ -2087,7 +2087,7 @@ content::WebContents* Window::OpenHeld(Space& space,
     return nullptr;
   }
   NavigateParams params(browser, url, ui::PAGE_TRANSITION_TYPED);
-  params.disposition = WindowOpenDisposition::NEW_BACKGROUND_TAB;
+  params.disposition = WindowOpenDisposition::kNewBackgroundTab;
   MakeHeldBy(space, params);
   base::AutoReset<bool> opening(&opening_tab_, true);
   secure_connections_rule::Ask(g_started);
@@ -2128,7 +2128,7 @@ content::WebContents* Window::OpenPreview(content::WebContents& opener,
   create.context = widget_->GetNativeWindow();
 #endif
   NavigateParams params(browser, content::WebContents::Create(create));
-  params.disposition = WindowOpenDisposition::NEW_BACKGROUND_TAB;
+  params.disposition = WindowOpenDisposition::kNewBackgroundTab;
   base::AutoReset<bool> opening(&opening_tab_, true);
   Navigate(&params);
   content::WebContents* preview = params.navigated_or_inserted_contents;

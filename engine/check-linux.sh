@@ -4,6 +4,8 @@ set -euo pipefail
 
 src=$("$(dirname "$0")/linux/prepare.sh" "$1")
 cd "$src"
+export RUSTC_BOOTSTRAP=1
+export RUSTFLAGS="${RUSTFLAGS:-} -Clink-args=-Wl,-z,origin -Clink-args=-Wl,-rpath,\$ORIGIN/../lib"
 # Opt in with CCACHE_DIR: compiles go through ccache, so a CI runner that restores the directory skips what it built before.
 if [ -n "${CCACHE_DIR:-}" ]; then
   command -v ccache >/dev/null || { echo "check-linux: CCACHE_DIR is set but ccache is missing" >&2; exit 1; }

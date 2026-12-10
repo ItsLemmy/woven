@@ -6,7 +6,6 @@
 
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
-#include "base/unguessable_token.h"
 #include "browser_core/agent_session.h"
 #include "browser_core/api_internal.h"
 #include "browser_core/page_tools.h"
@@ -20,6 +19,7 @@
 #include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "services/network/public/mojom/permissions_policy/permissions_policy_feature.mojom.h"
 #include "third_party/blink/public/common/features.h"
+#include "third_party/blink/public/common/tokens/tokens.h"
 #include "url/origin.h"
 
 namespace browser_core::api {
@@ -53,6 +53,8 @@ size_t AgentPageTools(const char* agent, bc_id tab, char* out, size_t capacity) 
   if (!host) {
     return CopyString("[]", out, capacity);
   }
+  // A document's host holds the tools that document registered, so each is the top frame's own.
+  const url::Origin& origin = top->GetLastCommittedOrigin();
   std::vector<page_tools::Tool> tools;
   for (const blink::mojom::ScriptToolPtr& each : host->script_tools()) {
     tools.push_back({
@@ -61,11 +63,10 @@ size_t AgentPageTools(const char* agent, bc_id tab, char* out, size_t capacity) 
         .description = each->description,
         .input_schema = each->input_schema.value_or(std::string()),
         .read_only = each->annotations && each->annotations->read_only,
-        .origin = each->origin.opaque() ? std::string() : each->origin.Serialize(),
+        .origin = origin.Serialize(),
     });
   }
-  return CopyString(page_tools::Listed(tools, top->GetLastCommittedOrigin().Serialize()), out,
-                    capacity);
+  return CopyString(page_tools::Listed(tools, origin.Serialize()), out, capacity);
 }
 
 bool AgentUsePageTool(const char* agent,
@@ -79,23 +80,27 @@ bool AgentUsePageTool(const char* agent,
   if (!host || !name || !*name || !done) {
     return false;
   }
-  const url::Origin origin = top->GetLastCommittedOrigin();
-  if (std::ranges::none_of(host->script_tools(), [&](const blink::mojom::ScriptToolPtr& each) {
-        return each->name == name && each->origin == origin;
-      })) {
+  // Content runs a tool by the id its document minted when registering it, not by its name.
+  const auto& tools = host->script_tools();
+  const auto tool = std::ranges::find_if(tools, [&](const blink::mojom::ScriptToolPtr& each) {
+    return each->name == name && each->tool_id.has_value();
+  });
+  if (tool == tools.end()) {
     return false;
   }
   auto answered = base::BindOnce(
       [](void (*done)(void*, const char*), void* context, const std::optional<std::string>& result,
-         bool success) {
+         std::optional<blink::mojom::ExecuteRemoteScriptToolError> error) {
         const std::string answer = result.value_or(std::string());
-        done(context, success ? answer.c_str() : nullptr);
+        done(context, error ? nullptr : answer.c_str());
       },
       done, context);
   host->ExecuteRemoteScriptTool(
-      base::UnguessableToken::Create(), top->GetFrameToken(), origin, name,
-      input && *input ? input : "{}",
-      mojo::WrapCallbackWithDefaultInvokeIfNotRun(std::move(answered), std::nullopt, false));
+      blink::ToolInvocationToken(), *(*tool)->tool_id, top->GetFrameToken(),
+      top->GetLastCommittedOrigin(), input && *input ? input : "{}",
+      mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+          std::move(answered), std::nullopt,
+          std::optional(blink::mojom::ExecuteRemoteScriptToolError::kAbortError)));
   return true;
 }
 

@@ -111,6 +111,7 @@
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_view_delegate.h"
 #include "content/public/browser/webid/identity_request_dialog_controller.h"
+#include "content/public/common/child_process_id.h"
 #include "content/public/common/content_features.h"
 #include "content/public/common/content_switches.h"
 #include "net/ssl/client_cert_identity.h"
@@ -189,8 +190,10 @@ void OpenCommandLine(const base::CommandLine& command_line,
                      Profile* profile,
                      bool process_startup) {
 #if BUILDFLAG(IS_LINUX)
-  base::CommandLine with_token(command_line);
-  base::nix::ExtractXdgActivationTokenFromCmdLine(with_token);
+  if (std::optional<std::string> token =
+          base::nix::GetXdgActivationTokenFromCommandLine(command_line)) {
+    base::nix::SetActivationToken(std::move(*token));
+  }
 #endif
   if (command_line.HasSwitch(kNewLittleWindow)) {
     if (!process_startup && g_host.window_open_little) {
@@ -500,7 +503,7 @@ class ContentBrowserClient : public ChromeContentBrowserClient {
 
   base::OnceClosure SelectClientCertificate(
       content::BrowserContext* context,
-      int process_id,
+      content::ChildProcessId process_id,
       content::WebContents* contents,
       net::SSLCertRequestInfo* request,
       net::ClientCertIdentityList certificates,
@@ -539,7 +542,7 @@ class ContentBrowserClient : public ChromeContentBrowserClient {
                        bool user_gesture,
                        bool opener_suppressed,
                        bool* no_javascript_access) override {
-    if (disposition == WindowOpenDisposition::NEW_PICTURE_IN_PICTURE &&
+    if (disposition == WindowOpenDisposition::kNewPictureInPicture &&
         RefusesInAgentSpace(agent_space_rule::Ask::kPictureInPicture, opener)) {
       return false;
     }
