@@ -48,7 +48,7 @@ own front end never sees.
 +        CreateProperty("pristine", CreateBooleanValue(true)));
 +  } else if (const auto* area =
 +                 DynamicTo<HTMLTextAreaElement>(ax_object.GetNode());
-+             area && area->Value() == area->DefaultValue()) {
++             area && area->Value() == area->defaultValue()) {
 +    properties->emplace_back(
 +        CreateProperty("pristine", CreateBooleanValue(true)));
 +  }
