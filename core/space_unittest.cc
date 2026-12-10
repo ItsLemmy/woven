@@ -408,13 +408,14 @@ TEST_F(SpaceTest, ATodayTabIsANodeOfItsOwnThatKeepsItsIdPinnedAndUnpinned) {
 
 TEST_F(SpaceTest, ATabOpenedBehindLandsRightBelowItsOpenerAfterTheTabsItAlreadyOpened) {
   work_->Add(20, 0, false);
-  work_->Add(21, 0, false);
+  work_->Add(21, 0, false);  // a tab with no opener goes to the top of Today
+  EXPECT_EQ(work_->today(), (Rows{21, 20}));
   work_->Add(22, 21, false);  // ⌘-click in a page
-  EXPECT_EQ(work_->today(), (Rows{20, 21, 22}));
+  EXPECT_EQ(work_->today(), (Rows{21, 22, 20}));
   work_->Add(23, 21, false);  // the bar's ⌘↩ from the same tab
-  EXPECT_EQ(work_->today(), (Rows{20, 21, 22, 23}));
+  EXPECT_EQ(work_->today(), (Rows{21, 22, 23, 20}));
   work_->Add(24, 0, true);  // ⌘T still goes to the top of Today
-  EXPECT_EQ(work_->today(), (Rows{24, 20, 21, 22, 23}));
+  EXPECT_EQ(work_->today(), (Rows{24, 21, 22, 23, 20}));
 }
 
 TEST_F(SpaceTest, ATabOpenedBehindFromAPinnedOrFavoriteTabLandsAtTheTopOfToday) {
