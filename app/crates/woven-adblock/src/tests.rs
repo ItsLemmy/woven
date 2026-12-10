@@ -827,3 +827,25 @@ mod properties {
         }
     }
 }
+
+#[test]
+fn a_picked_filter_hides_on_its_site_and_its_subdomains_only() {
+    let folder = folder("picked");
+    let filters = "||tracker.example^\nexample.com##div:nth-of-type(2) > aside\nexample.com###ad\n";
+    let engine = compile(&setup(&folder, filters));
+    for url in [
+        "https://example.com/",
+        "https://www.example.com/news",
+        "http://news.example.com/a",
+    ] {
+        let answer: serde_json::Value = serde_json::from_str(&page(&engine, url)).unwrap();
+        assert_eq!(
+            answer["hide"],
+            serde_json::json!(["#ad", "div:nth-of-type(2) > aside"]),
+            "{url}"
+        );
+    }
+    let other: serde_json::Value =
+        serde_json::from_str(&page(&engine, "https://other.example/")).unwrap();
+    assert_eq!(other["hide"], serde_json::json!([]));
+}

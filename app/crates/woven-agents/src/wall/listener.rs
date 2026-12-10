@@ -9,12 +9,10 @@ use std::time::Duration;
 use crate::runner::Cli;
 
 const CLAUDE: &[&str] = &["api.anthropic.com", "platform.claude.com"];
-const CODEX: &[&str] = &["chatgpt.com", "auth.openai.com"];
 
 pub fn hosts(cli: Cli) -> &'static [&'static str] {
     match cli {
         Cli::Claude => CLAUDE,
-        Cli::Codex => CODEX,
         Cli::Agy => &[],
     }
 }

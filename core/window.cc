@@ -112,6 +112,8 @@
 #include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
 #include "ui/gfx/codec/png_codec.h"
+#include "ui/gfx/geometry/rect_conversions.h"
+#include "ui/gfx/geometry/size_conversions.h"
 #include "ui/gfx/image/image_skia.h"
 #include "ui/gfx/image/image_skia_rep.h"
 #include "ui/menus/simple_menu_model.h"
@@ -694,8 +696,12 @@ void AgentPagesSpacesChanged() {
   }
 }
 
+Window* Window::Front() {
+  return Order().empty() ? nullptr : FromId(Order().front());
+}
+
 Window* Window::MiniPlayerTookKeyboard() {
-  Window* from = Order().empty() ? nullptr : FromId(Order().front());
+  Window* from = Front();
   if (from && from->left_) {
     from = nullptr;
   }
@@ -2287,9 +2293,14 @@ void Window::LayOutPage() {
     if (content::WebContents* devtools = DevToolsWindow::GetInTabWebContents(contents, &strategy)) {
       platform::DockedDevTools docked = {devtools->GetNativeView(), gfx::Rect(),
                                          strategy.hide_inspected_contents()};
+      // The strategy's widths are DIPs, so split the pane in DIPs and hand back points.
+      const double points_per_dip = platform::PointsPerDip(widget_.get());
       gfx::Rect devtools_frame;
-      ApplyDevToolsContentsResizingStrategy(strategy, gfx::Rect(pane.frame.size()),
-                                            &devtools_frame, &docked.page_frame);
+      gfx::Rect page_frame;
+      ApplyDevToolsContentsResizingStrategy(
+          strategy, gfx::Rect(gfx::ScaleToRoundedSize(pane.frame.size(), 1 / points_per_dip)),
+          &devtools_frame, &page_frame);
+      docked.page_frame = gfx::ScaleToRoundedRect(page_frame, points_per_dip);
       const bool toolbox = !DevToolsWindow::AsDevToolsWindow(devtools);
       const bool covered = !docked.page_under && docked.page_frame == gfx::Rect(pane.frame.size());
       if (!toolbox || !covered) {
@@ -3412,11 +3423,14 @@ gfx::NativeView Window::GetHostView() const {
 
 gfx::Point Window::GetDialogPosition(const gfx::Size& size) {
   dialog_keys::Watch(widget_.get());
-  return gfx::Point(focused_frame_.CenterPoint().x() - size.width() / 2, focused_frame_.y());
+  const gfx::Rect frame =
+      gfx::ScaleToRoundedRect(focused_frame_, 1 / platform::PointsPerDip(widget_.get()));
+  return gfx::Point(frame.CenterPoint().x() - size.width() / 2, frame.y());
 }
 
 gfx::Size Window::GetMaximumDialogSize() {
-  return focused_frame_.size();
+  return gfx::ScaleToRoundedSize(focused_frame_.size(),
+                                 1 / platform::PointsPerDip(widget_.get()));
 }
 
 bool Window::ShouldConstrainDialogBoundsByHost() {

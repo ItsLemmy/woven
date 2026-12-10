@@ -1160,9 +1160,7 @@ impl Shell {
             self.close_waits = Some((self.space, presses + 1));
         } else if self.selected != 0 {
             let tab = self.selected;
-            let kept = self.pinned().contains(&tab) || self.favorite_split(tab).is_some();
-            let split = kept && self.panes(tab).len() > 1;
-            self.close_tab(tab, split, cx);
+            self.close_tab(tab, false, cx);
         } else {
             self.browser.close_window(cx);
         }
@@ -1203,6 +1201,9 @@ impl Shell {
             return;
         }
         let key = matches!(from, "ui" | "page");
+        if matches!(command, Command::Stop) && key && self.keyed_menu.is_some() {
+            return self.give_back_menu_keys("escape", cx);
+        }
         if matches!(command, Command::Stop) && key && self.escape_unused(cx) {
             return;
         }

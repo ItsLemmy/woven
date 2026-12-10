@@ -1228,8 +1228,8 @@ impl Browser for Engine {
         bc_safe::space_set_theme(space, theme);
     }
 
-    fn set_space_profile(&self, space: u64, profile: u64, _: &mut App) {
-        bc_safe::space_set_profile(space, profile);
+    fn set_space_profile(&self, space: u64, profile: u64, _: &mut App) -> bool {
+        bc_safe::space_set_profile(space, profile)
     }
 
     fn create_profile(&self, name: &str, _: &mut App) -> u64 {
@@ -1335,6 +1335,12 @@ impl Browser for Engine {
 
     fn lay_out_page(&self, frame: Bounds<Pixels>, radius: f32, _: &mut App) {
         set_page_frame(self.window, (frame, radius));
+    }
+
+    #[cfg(target_os = "linux")]
+    fn lay_out_page_input(&self, pages: &[Bounds<Pixels>], viewport: Size<Pixels>, _: &mut App) {
+        let areas = browser::page_input::outside(viewport, pages);
+        gpui_linux::set_embedded_pointer(self.ui_view, areas.as_deref());
     }
 
     fn set_agent_page_size(&self, size: Size<Pixels>, _: &mut App) {
@@ -1601,6 +1607,14 @@ impl Browser for Engine {
 
     fn ad_blocking(&self) -> bool {
         bc_safe::ad_blocking()
+    }
+
+    fn picks_ad_filters(&self) -> bool {
+        ad_block_host::picks_filters()
+    }
+
+    fn add_ad_filter(&self, profile: u64, site: &str, selector: &str, _: &mut App) {
+        browser::ad_block::picked::add(profile, site, selector);
     }
 
     fn playready_needs(&self) -> shell::PlayReady {

@@ -1,4 +1,4 @@
-use std::ffi::c_char;
+use std::ffi::{CStr, CString, c_char, c_void};
 use std::mem::{offset_of, size_of};
 use std::sync::OnceLock;
 
@@ -57,6 +57,27 @@ pub type ResetZoom = unsafe extern "C" fn(bc::bc_id, *const c_char);
 
 pub type TabZoomPercent = unsafe extern "C" fn(bc::bc_id) -> i32;
 
+pub type CookieNoticesHidden = unsafe extern "C" fn() -> bool;
+
+pub type SetCookieNoticesHidden = unsafe extern "C" fn(bool);
+pub type AgentPageTools =
+    unsafe extern "C" fn(*const c_char, bc::bc_id, *mut c_char, usize) -> usize;
+
+pub type PageToolDone = unsafe extern "C" fn(*mut c_void, *const c_char);
+
+pub type AgentUsePageTool = unsafe extern "C" fn(
+    *const c_char,
+    bc::bc_id,
+    *const c_char,
+    *const c_char,
+    Option<PageToolDone>,
+    *mut c_void,
+) -> bool;
+
+pub type RestorePinnedUrls = unsafe extern "C" fn() -> bool;
+
+pub type SetRestorePinnedUrls = unsafe extern "C" fn(bool);
+
 entries! {
     kept: Kept;
     keep: Keep;
@@ -69,6 +90,12 @@ entries! {
     profile_zoomed_sites: ProfileLines;
     profile_reset_zoom: ResetZoom;
     tab_zoom_percent: TabZoomPercent;
+    cookie_notices_hidden: CookieNoticesHidden;
+    set_cookie_notices_hidden: SetCookieNoticesHidden;
+    agent_page_tools: AgentPageTools;
+    agent_use_page_tool: AgentUsePageTool;
+    restore_pinned_urls: RestorePinnedUrls;
+    set_restore_pinned_urls: SetRestorePinnedUrls;
 }
 
 const KEPT_MOST: usize = 16 * 1024;
@@ -143,4 +170,77 @@ pub fn reset_zoom(profile: bc::bc_id, host: &str) {
 pub fn tab_zoom(tab: bc::bc_id) -> Option<i32> {
     let read = tab_zoom_percent()?;
     Some(unsafe { read(tab) })
+}
+
+pub fn hide_cookie_notices() -> Option<bool> {
+    let read = cookie_notices_hidden()?;
+    Some(unsafe { read() })
+}
+
+pub fn set_hide_cookie_notices(on: bool) {
+    if let Some(set) = set_cookie_notices_hidden() {
+        unsafe { set(on) };
+    }
+}
+
+pub fn page_tools(agent: &str, tab: bc::bc_id) -> Option<String> {
+    let copy = agent_page_tools()?;
+    let agent = CString::new(agent).ok()?;
+    let length = unsafe { copy(agent.as_ptr(), tab, std::ptr::null_mut(), 0) };
+    let mut text = vec![0u8; length + 1];
+    let written = unsafe { copy(agent.as_ptr(), tab, text.as_mut_ptr().cast(), text.len()) };
+    text.truncate(written.min(length));
+    Some(String::from_utf8_lossy(&text).into_owned())
+}
+
+pub fn use_page_tool(
+    agent: &str,
+    tab: bc::bc_id,
+    name: &str,
+    input: &str,
+) -> Option<browser::agents::PageToolAnswer> {
+    let run = agent_use_page_tool()?;
+    let (agent, name, input) = (
+        CString::new(agent).ok()?,
+        CString::new(name).ok()?,
+        CString::new(input).ok()?,
+    );
+    let (answer, answered) = browser::agents::page_tool_answer();
+    let context = Box::into_raw(Box::new(answer)).cast::<c_void>();
+    let started = unsafe {
+        run(
+            agent.as_ptr(),
+            tab,
+            name.as_ptr(),
+            input.as_ptr(),
+            Some(page_tool_done),
+            context,
+        )
+    };
+    if !started {
+        drop(unsafe { Box::from_raw(context.cast::<browser::agents::PageToolAnswering>()) });
+        return None;
+    }
+    Some(answered)
+}
+
+unsafe extern "C" fn page_tool_done(context: *mut c_void, answer: *const c_char) {
+    let sender = unsafe { Box::from_raw(context.cast::<browser::agents::PageToolAnswering>()) };
+    let answer = (!answer.is_null()).then(|| {
+        unsafe { CStr::from_ptr(answer) }
+            .to_string_lossy()
+            .into_owned()
+    });
+    _ = sender.send(answer);
+}
+
+pub fn restore_pinned_urls_on() -> Option<bool> {
+    let read = restore_pinned_urls()?;
+    Some(unsafe { read() })
+}
+
+pub fn set_restore_pinned_urls_on(on: bool) {
+    if let Some(set) = set_restore_pinned_urls() {
+        unsafe { set(on) };
+    }
 }

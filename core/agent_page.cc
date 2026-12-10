@@ -406,6 +406,8 @@ const char* ActionName(int action) {
       return "select_option";
     case BC_AGENT_PAGE_FILE_FIELD:
       return "upload";
+    case BC_AGENT_PAGE_SIGN_IN:
+      return "sign_in";
     default:
       return "act";
   }
@@ -872,6 +874,9 @@ void AgentPage::Run() {
     case kFill:
       FillField();
       return;
+    case BC_AGENT_PAGE_SIGN_IN:
+      SignIn();
+      return;
   }
   Fail("There's no such action.");
 }
@@ -1074,6 +1079,24 @@ void AgentPage::Quiet() {
 }
 
 void AgentPage::Still(std::vector<base::ListValue> last) {
+  if (!job_->filled.empty()) {
+    const uint64_t request = job_->request;
+    EmptySignIn(&GetWebContents(), std::exchange(job_->filled, {}),
+                base::BindOnce(
+                    [](base::WeakPtr<AgentPage> page, uint64_t request,
+                       std::vector<base::ListValue> last, bool left) {
+                      if (!page || !page->job_ || page->job_->request != request) {
+                        return;
+                      }
+                      if (left) {
+                        page->FailSignIn();
+                        return;
+                      }
+                      page->Still(std::move(last));
+                    },
+                    weak_factory_.GetWeakPtr(), request, std::move(last)));
+    return;
+  }
   if (!IsWebPage()) {
     Fail("The tab's page isn't an http or https page, the only pages agents may use.",
          BC_AGENT_FAILURE_NOT_WEB_PAGE);
@@ -2456,7 +2479,7 @@ void AgentPage::ReadFields(std::unique_ptr<Withholding> withholding, size_t next
                facts.value = base::UTF8ToUTF16(*value);
                facts.secret = Has(*dict, "wasPassword");
                facts.autofilled = Has(*dict, "autofilled");
-               facts.fixed = IsDisabled(node) || Has(*dict, "readonly");
+               facts.pristine = Has(*dict, "pristine");
                facts.select = IsRole(*dict, "combobox");
                if (const auto typed = page->typed_.find(element); typed != page->typed_.end()) {
                  facts.typed = typed->second;
@@ -3030,7 +3053,7 @@ void AgentPage::CheckPasswords(base::ListValue nodes,
         facts.kind = secret->second;
       }
       facts.autofilled = Has(*dict, "autofilled");
-      facts.fixed = IsDisabled(node) || Has(*dict, "readonly");
+      facts.pristine = Has(*dict, "pristine");
       facts.select = IsRole(*dict, "combobox");
       if (const auto typed = typed_.find(*element); typed != typed_.end()) {
         facts.typed = typed->second;
@@ -3757,6 +3780,9 @@ void AgentPage::Answer(std::string text, bool error, bc_agent_failure failure) {
   }
   app_name_.clear();
   const uint64_t request = job_->request;
+  if (!job_->filled.empty()) {
+    EmptySignIn(&GetWebContents(), std::exchange(job_->filled, {}), base::DoNothing());
+  }
   base::OnceCallback<void(bool)> put = std::move(job_->put);
   job_.reset();
   limit_.Ended();
@@ -4114,6 +4140,62 @@ void AgentPage::FileField() {
             page->Answer(answer.value_or(std::string()), !answer);
           },
           weak_factory_.GetWeakPtr()));
+}
+
+void AgentPage::SignIn() {
+  if (!job_->element || SlotOfElement(job_->element)) {
+    std::fill(job_->text.begin(), job_->text.end(), '\0');
+    FailSignIn();
+    return;
+  }
+  FillSignIn(&GetWebContents(), NodeOfElement(job_->element), std::exchange(job_->text, {}),
+             base::BindOnce(
+                 [](base::WeakPtr<AgentPage> page, uint64_t request, std::vector<int64_t> filled,
+                    bool no_login) {
+                   if (!page) {
+                     return;
+                   }
+                   if (!page->job_ || page->job_->request != request) {
+                     EmptySignIn(&page->GetWebContents(), std::move(filled), base::DoNothing());
+                     return;
+                   }
+                   if (no_login) {
+                     page->Fail("The profile has no saved login for this page.",
+                                BC_AGENT_FAILURE_NO_SAVED_LOGIN);
+                     return;
+                   }
+                   if (filled.empty()) {
+                     page->FailSignIn();
+                     return;
+                   }
+                   const int64_t password = filled.back();
+                   page->job_->filled = std::move(filled);
+                   page->Listen(base::BindOnce(&AgentPage::SubmitSignIn, page, password));
+                 },
+                 weak_factory_.GetWeakPtr(), job_->request));
+}
+
+void AgentPage::SubmitSignIn(int64_t password) {
+  if (content::RenderWidgetHostView* view = GetWebContents().GetRenderWidgetHostView()) {
+    view->GetRenderWidgetHost()->Focus();
+  }
+  Send("DOM.focus", base::DictValue().Set("backendNodeId", static_cast<int>(password)),
+       base::BindOnce(
+           [](base::WeakPtr<AgentPage> page, const base::DictValue* focused) {
+             if (!page || !page->job_) {
+               return;
+             }
+             if (!focused) {
+               page->FailSignIn();
+               return;
+             }
+             page->PressKey("Enter", base::BindOnce(&AgentPage::Settle, page));
+           },
+           weak_factory_.GetWeakPtr()));
+}
+
+void AgentPage::FailSignIn() {
+  Fail("The browser didn't sign in on this page.", BC_AGENT_FAILURE_NOT_SIGNED_IN);
 }
 
 void AgentPage::FillField() {

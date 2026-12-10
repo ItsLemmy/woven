@@ -239,6 +239,7 @@ pub fn brought(found: &Found) -> Brought {
             .flat_map(|space| &space.today)
             .map(|tab| titled(&tab.name, &tab.url))
             .collect(),
+        note: found.note.as_ref().map(|note| note.said.to_string()),
     }
 }
 
@@ -271,8 +272,26 @@ pub fn theme_appearance(appearance: Appearance) -> theme::Appearance {
 pub fn cli_of(provider: Provider) -> Option<Cli> {
     match provider {
         Provider::Anthropic => Some(Cli::Claude),
-        Provider::OpenAi => Some(Cli::Codex),
+        Provider::OpenAi => None,
         Provider::Antigravity => Cli::from_id("agy"),
+    }
+}
+
+pub fn account_wire(provider: Provider) -> Option<&'static dyn agents::model::Wire> {
+    let maker = match provider {
+        Provider::OpenAi => "openai",
+        Provider::Anthropic | Provider::Antigravity => return None,
+    };
+    agents::accounts::offered().find(|wire| wire.maker() == maker)
+}
+
+pub fn account_link(row: agents::accounts::Row) -> Link {
+    use agents::accounts::Row;
+    match row {
+        Row::Idle => Link::Out,
+        Row::SigningIn => Link::SigningIn,
+        Row::SignedIn => Link::In,
+        Row::Failed(why) => Link::Failed(why.into()),
     }
 }
 
@@ -407,6 +426,9 @@ fn links(agents: &agents::Agents, asked: &mut HashSet<Cli>) -> Vec<(Provider, Li
     let looking = agents.looking();
     (Provider::ALL.into_iter())
         .filter_map(|provider| {
+            if let Some(wire) = account_wire(provider) {
+                return Some((provider, account_link(agents.account_row(wire.id()))));
+            }
             let cli = cli_of(provider)?;
             let bridging = asked.contains(&cli) && looking;
             let link = link_of(agents.found(cli), &agents.sign_in_row(cli), bridging);
@@ -493,6 +515,14 @@ impl LiveHost {
     }
 
     fn connect(&self, provider: Provider, cx: &mut App) {
+        if let Some(wire) = account_wire(provider) {
+            self.watch_agents(cx);
+            let id = wire.id();
+            self.with_agents(cx, "sign-in", move |agents, cx| {
+                agents.sign_in_account(id, cx)
+            });
+            return;
+        }
         let Some(cli) = cli_of(provider) else {
             log!(
                 "browser: onboarding has no {} CLI to sign in with",
@@ -514,6 +544,13 @@ impl LiveHost {
     }
 
     fn cancel_sign_in(&self, provider: Provider, cx: &mut App) {
+        if let Some(wire) = account_wire(provider) {
+            let id = wire.id();
+            self.with_agents(cx, "sign-in cancel", move |agents, _| {
+                agents.cancel_account_sign_in(id)
+            });
+            return;
+        }
         let Some(cli) = cli_of(provider) else {
             return;
         };
@@ -1267,7 +1304,7 @@ mod tests {
         );
         assert_eq!(theme_appearance(Appearance::Dark), theme::Appearance::Dark);
         assert_eq!(cli_of(Provider::Anthropic), Some(Cli::Claude));
-        assert_eq!(cli_of(Provider::OpenAi), Some(Cli::Codex));
+        assert_eq!(cli_of(Provider::OpenAi), None);
         assert_eq!(cli_of(Provider::Antigravity), Cli::from_id("agy"));
         for os in HostOs::ALL {
             for vault in os.vaults() {

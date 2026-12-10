@@ -1,6 +1,7 @@
 #include "browser_core/native_ad_block_lists.h"
 
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "base/files/file_path.h"
@@ -146,6 +147,26 @@ TEST_F(NativeAdBlockListsTest, AFirstAddressOlderThanTheHeldCopyIsRefused) {
   EXPECT_THAT(Update(held), ElementsAre(kKey));
   EXPECT_THAT(asked_, ElementsAre(kFirst, kSecond));
   EXPECT_EQ(DownloadedCopy(), Dated("2026-11-19T00:10:18Z"));
+}
+
+
+TEST(NativeAdBlockCookieNoticeListsTest, UBlockOriginsEasyListCookieNoticeListsAreTheCookieLists) {
+  EXPECT_TRUE(CookieNoticeAdBlockList("fanboy-cookiemonster"));
+  EXPECT_TRUE(CookieNoticeAdBlockList("ublock-cookies-easylist"));
+  EXPECT_FALSE(CookieNoticeAdBlockList("ublock-cookies-adguard"));
+  EXPECT_FALSE(CookieNoticeAdBlockList("adguard-cookies"));
+  EXPECT_FALSE(CookieNoticeAdBlockList("easylist"));
+  EXPECT_FALSE(CookieNoticeAdBlockList(""));
+}
+
+TEST(NativeAdBlockCookieNoticeListsTest, HidingCookieNoticesTurnsOnlyTheCookieListsOnAndOff) {
+  for (std::string_view key : kCookieNoticeAdBlockLists) {
+    EXPECT_TRUE(AdBlockListOnByDefault(key, false, true)) << key;
+    EXPECT_FALSE(AdBlockListOnByDefault(key, false, false)) << key;
+    EXPECT_FALSE(AdBlockListOnByDefault(key, true, false)) << key;
+  }
+  EXPECT_TRUE(AdBlockListOnByDefault("easylist", true, false));
+  EXPECT_FALSE(AdBlockListOnByDefault("easylist-annoyances", false, true));
 }
 
 }

@@ -61,9 +61,12 @@ pub const INSTRUCTIONS: &str = concat!(
     " enforces those limits even with Full access. When ",
     env!("PRODUCT_NAME"),
     " stops a step, don't retry or work around it: say what you were about to do and carry on \
-     with the rest. Only the user can change what a task may do. You can never type into a password field: a sign-in, a 2FA prompt or a \
-     CAPTCHA is the user's to do, so hand the tab to them with hand_off, and take a snapshot \
-     once they hand it back, as its page will have changed. For a file field, call upload: the \
+     with the rest. Only the user can change what a task may do. You can never type into a password field. \
+     When a page asks you to sign in, call sign_in with its tab, once per site: if the user lets \
+     the browser sign in for you, it fills their saved login and submits it, and you never see \
+     the account, the password or a code. Otherwise, and for a 2FA prompt or a CAPTCHA, it's the \
+     user's to do, so hand the tab to them with hand_off, and take a snapshot once they hand it \
+     back, as its page will have changed. For a file field, call upload: the \
      user chooses the file in the page and hands the tab back. If the user puts a step off, its \
      tab stays theirs. Carry on in your other tabs, and only \
      when the task can't go on without that one, ask for it with ask_for_tab, saying why. Use \
@@ -114,8 +117,11 @@ pub static TASK_INSTRUCTIONS: LazyLock<String> = LazyLock::new(|| {
      When you need the user to choose or confirm something, call ask with the question in one \
      short sentence, what they need to know to answer as its context, and up to three short \
      answers when there are a few to pick from. It waits for their answer.\n\n\
-     Never ask for a password, a one-time code or a card number in the conversation. A sign-in, \
-     a 2FA prompt or a CAPTCHA is the user's to do: hand them the tab with hand_off. For a file \
+     Never ask for a password, a one-time code or a card number in the conversation. When a page \
+     asks you to sign in, call sign_in with its tab, once per site: if the user lets the browser \
+     sign in for this task, it fills their saved login and submits it, and you never see the \
+     account, the password or a code. Otherwise, and for a 2FA prompt or a CAPTCHA, it's the \
+     user's to do: hand them the tab with hand_off. For a file \
      field, call upload: the user chooses the file in the page and hands the tab back.\n\n\
      ",
             cookie_banner!(),
@@ -178,7 +184,9 @@ pub const STRAND_INSTRUCTIONS: &str = concat!(
      it. End with what you found, short and plain."
 );
 pub const STRAND: &str = "strand";
-pub const THE_THREADS_OWN: [&str; 8] = [
+pub const SIGN_IN: &str = "sign_in";
+pub const THE_THREADS_OWN: [&str; 9] = [
+    SIGN_IN,
     "title",
     "ask",
     "finish",
@@ -273,10 +281,33 @@ pub fn capped_after(text: String, before: usize) -> String {
     }
 }
 
-pub fn listed(agent: &str, your_tabs: bool) -> Value {
+pub const OFFERED: [&str; 2] = [super::offered::LIST, super::offered::USE];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shown {
+    pub your_tabs: bool,
+    pub offered: bool,
+}
+
+impl Default for Shown {
+    fn default() -> Self {
+        Shown {
+            your_tabs: true,
+            offered: true,
+        }
+    }
+}
+
+impl Shown {
+    fn hides(self, tool: &str) -> bool {
+        (!self.your_tabs && YOUR_TABS.contains(&tool)) || (!self.offered && OFFERED.contains(&tool))
+    }
+}
+
+pub fn listed(agent: &str, shown: Shown) -> Value {
     let mut tools = list(agent);
-    if let (false, Some(tools)) = (your_tabs, tools.as_array_mut()) {
-        tools.retain(|tool| !YOUR_TABS.iter().any(|name| tool["name"] == *name));
+    if let Some(tools) = tools.as_array_mut() {
+        tools.retain(|tool| !tool["name"].as_str().is_some_and(|name| shown.hides(name)));
     }
     tools
 }
@@ -312,8 +343,8 @@ pub fn names(agent: &str) -> Vec<String> {
         .collect()
 }
 
-pub fn has(agent: &str, tool: &str, your_tabs: bool) -> bool {
-    if !your_tabs && YOUR_TABS.contains(&tool) {
+pub fn has(agent: &str, tool: &str, shown: Shown) -> bool {
+    if shown.hides(tool) {
         return false;
     }
     static NAMES: [std::sync::OnceLock<Vec<String>>; 3] = [
@@ -395,12 +426,8 @@ fn title_tool() -> Value {
 
 pub const FILE_TOOLS: [&str; 1] = ["read_file"];
 
-pub fn handed(agent: &str, cli: super::runner::Cli) -> Vec<String> {
-    let mut names = names(agent);
-    if cli == super::runner::Cli::Codex {
-        names.retain(|name| !FILE_TOOLS.contains(&name.as_str()));
-    }
-    names
+pub fn handed(agent: &str) -> Vec<String> {
+    names(agent)
 }
 
 fn read_file_tool() -> Value {
@@ -770,6 +797,7 @@ fn shared() -> Value {
     let pixel = |from: &str| json!({ "type": "number", "minimum": 0, "description": format!("Pixels from the {from} of your latest screenshot of the tab.") });
     let wait_for = json!({ "type": "string", "description": "Text to wait for in the page, as an app's content that comes after its page has loaded. The answer says whether it showed." });
     let wait_seconds = json!({ "type": "number", "exclusiveMinimum": 0, "maximum": MAX_WAIT, "description": "How long wait_for waits, in seconds; 5 if not given." });
+    let [offered_tools, use_offered_tool] = super::offered::tool_list(&tab);
     let tabs = json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false });
     let profile = json!({ "type": "string", "description": format!("The profile to open it in, by its name from list_profiles: each has its own sign-ins, cookies and history. Name the profile the user named; otherwise leave it out and {PRODUCT} picks one.") });
     json!([
@@ -941,6 +969,8 @@ fn shared() -> Value {
             },
             "annotations": { "readOnlyHint": true, "openWorldHint": true },
         },
+        offered_tools,
+        use_offered_tool,
         {
             "name": "click",
             "title": "Click",
@@ -1161,6 +1191,18 @@ fn shared() -> Value {
                 "required": ["reason"],
             },
             "annotations": { "readOnlyHint": true, "openWorldHint": false },
+        },
+        {
+            "name": "sign_in",
+            "title": "Sign in with the saved login",
+            "description": "When the tab's page asks you to sign in, have the browser sign in there with the user's saved login, if the user lets it sign in for you. It fills the page's sign-in form and submits it, and you never see the account, the password or a code. It answers with the page once the form was submitted and is gone: read it to see whether you're in. Or it says it didn't sign in, and then the sign-in is the user's: hand them the tab with hand_off. Call it once per site.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "tab": tab,
+                },
+            },
+            "annotations": acts,
         },
         {
             "name": "ask_for_tab",
@@ -1530,6 +1572,18 @@ fn words(did: &Did, tense: Tense, object: bool) -> String {
             "Couldn't read failed requests on",
             site("the page"),
         ),
+        super::offered::LIST => (
+            "Looking at the tools",
+            "Looked at the tools",
+            "Couldn't look at the tools",
+            format!("{} offers", site("the page")),
+        ),
+        super::offered::USE => (
+            "Using a tool",
+            "Used a tool",
+            "Couldn't use a tool",
+            format!("{} offers", site("the page")),
+        ),
         "screenshot" => (
             "Looking",
             "Looked",
@@ -1700,6 +1754,12 @@ fn words(did: &Did, tense: Tense, object: bool) -> String {
             "Couldn't add",
             format!("a file to {}", site("a page")),
         ),
+        SIGN_IN => (
+            "Signing in to",
+            "Signed in to",
+            "Couldn't sign in to",
+            site("a site"),
+        ),
         "read_file" => (
             "Reading",
             "Read",
@@ -1778,8 +1838,17 @@ pub fn group_title(did: &Did, pages: usize, tense: Tense) -> String {
         ..did.clone()
     };
     match did.tool.as_str() {
-        "open_tab" | "navigate" | "back" | "forward" | "read_page" | "snapshot" | "screenshot"
-        | "upload" | CONSOLE | PAGE_LOG_FAILED => step_title(&on("pages"), tense),
+        "open_tab"
+        | "navigate"
+        | "back"
+        | "forward"
+        | "read_page"
+        | "snapshot"
+        | "screenshot"
+        | "upload"
+        | CONSOLE
+        | PAGE_LOG_FAILED
+        | super::offered::LIST => step_title(&on("pages"), tense),
         "scroll" if matches!(did.target.as_str(), "up" | "down" | "") => {
             step_title(&on("pages"), tense)
         }
@@ -1791,7 +1860,10 @@ pub fn group_title(did: &Did, pages: usize, tense: Tense) -> String {
 
 pub fn step_glyph(tool: &str) -> &'static str {
     match tool {
-        "read_page" | "snapshot" | CONSOLE | PAGE_LOG_FAILED => "icons/text-align-start.svg",
+        "read_page" | "snapshot" | CONSOLE | PAGE_LOG_FAILED | super::offered::LIST => {
+            "icons/text-align-start.svg"
+        }
+        super::offered::USE => "icons/mouse-pointer-2.svg",
         "click" | "click_at" | "drag" => "icons/mouse-pointer-2.svg",
         "type" | "type_at" => "icons/type.svg",
         "select" => "icons/chevrons-up-down.svg",
@@ -1809,6 +1881,7 @@ pub fn step_glyph(tool: &str) -> &'static str {
         "pin_tab" | "unpin_tab" => "icons/pin.svg",
         "ask" => "icons/circle-question-mark.svg",
         "upload" | "read_file" => "icons/file.svg",
+        SIGN_IN => "icons/key-round.svg",
         "thought" => "icons/ellipsis.svg",
         SEARCHED | PROGRAM_SEARCHED => "icons/search.svg",
         _ => "icons/globe.svg",
@@ -1832,7 +1905,7 @@ const OWN_WORDS: [&str; 6] = [
     "ask",
 ];
 
-const JUDGED_FIRST: [&str; 9] = [
+const JUDGED_FIRST: [&str; 10] = [
     "click",
     "click_at",
     "drag",
@@ -1842,6 +1915,7 @@ const JUDGED_FIRST: [&str; 9] = [
     "press_key",
     "request",
     "run_steps",
+    super::offered::USE,
 ];
 
 pub fn product_words(did: &Did, running: bool, refused: bool, waiting: bool) -> bool {
@@ -1887,7 +1961,7 @@ impl StepKind {
         match did.tool.as_str() {
             SEARCHED => StepKind::Searched,
             "open_tab" | "navigate" | "back" | "forward" => StepKind::Opened,
-            "read_page" | "snapshot" => StepKind::Read,
+            "read_page" | "snapshot" | super::offered::LIST => StepKind::Read,
             "screenshot" => StepKind::Looked,
             "click" | "click_at" | "drag" => StepKind::Clicked,
             "type" | "type_at" => StepKind::Typed,
@@ -2016,6 +2090,8 @@ pub fn describe(action: &str) -> &'static str {
         "read_page" => "Read the page",
         CONSOLE => "Read the console",
         PAGE_LOG_FAILED => "Read failed requests",
+        super::offered::LIST => "Looked at the tools the page offers",
+        super::offered::USE => "Used a tool the page offers",
         "open_tab" => "Opened a page",
         "navigate" => "Went to a page",
         SEARCHED | PROGRAM_SEARCHED => "Searched the web",
@@ -2041,6 +2117,7 @@ pub fn describe(action: &str) -> &'static str {
         "stopped by the user" => "You stopped it, which closed its connection",
         "hand_off" => "Handed you a tab",
         "upload" => "Added a file to a page",
+        SIGN_IN => "Signed in with a saved login",
         "read_file" => "Read a file",
         "close_tab" => "Closed a tab",
         "page_dialog" => "Paused: the page shows a dialog",

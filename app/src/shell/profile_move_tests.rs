@@ -1,8 +1,8 @@
-use std::rc::Rc;
+use std::{collections::HashMap, rc::Rc};
 
 use gpui::{AppContext, Entity, TestAppContext};
 
-use crate::shell::{Command, Folders, Page, Shell, recorder::Recorder};
+use crate::shell::{Command, Folders, Page, Shell, Split, recorder::Recorder};
 
 type Entry = (
     u64,
@@ -91,6 +91,105 @@ fn a_space_with_tabs_moves_to_another_profile_and_undo_moves_it_back(cx: &mut Te
     );
     shell.update(cx, |shell, cx| assert!(shell.redo(cx)));
     assert_eq!(host.take_edits(), ["space 1 profile 2"]);
+}
+
+#[gpui::test]
+fn a_space_moves_with_its_folders_splits_and_pins_in_one_step_and_undo_too(
+    cx: &mut TestAppContext,
+) {
+    let (shell, host) = window(cx);
+    let folders = |reading: u64, inside: u64| Folders {
+        folders: HashMap::from([(reading, ("Reading".into(), true))]),
+        parents: HashMap::from([(inside, reading)]),
+        ..Default::default()
+    };
+    let split = |tabs: Vec<u64>| Split {
+        tabs,
+        ..Default::default()
+    };
+    shell.update(cx, |shell, cx| {
+        shell.set_favorites(vec![(30, 1)], cx);
+        shell.set_tabs(
+            1,
+            vec![10, 5, 11],
+            vec![12, 13],
+            vec![split(vec![12, 13])],
+            folders(5, 11),
+            cx,
+        );
+    });
+    host.take_edits();
+    shell.update(cx, |shell, cx| {
+        shell.run(Command::ChangeProfile(Some(2)), "menu", cx)
+    });
+    assert_eq!(host.take_edits(), ["space 1 profile 2"]);
+
+    land(
+        &shell,
+        cx,
+        vec![space(1, "One", 2), space(2, "Two", 1), space(3, "Three", 2)],
+    );
+    shell.update(cx, |shell, cx| {
+        shell.set_tabs(
+            1,
+            vec![40, 5, 41],
+            vec![42, 43],
+            vec![split(vec![42, 43])],
+            folders(5, 41),
+            cx,
+        );
+        let moved = &shell.spaces[0];
+        assert_eq!(moved.profile, 2);
+        assert_eq!(moved.pinned, [40, 5, 41]);
+        assert_eq!(moved.today, [42, 43]);
+        assert!(moved.is_folder(5));
+        assert_eq!(moved.folder_of(41), 5);
+        assert_eq!(moved.splits[0].tabs, [42, 43]);
+        assert_eq!(shell.all_favorites, [30]);
+        assert!(shell.undo(cx));
+    });
+    assert_eq!(
+        host.take_edits(),
+        ["space 1 profile 1"],
+        "undo moves the Space back whole, not tab by tab"
+    );
+}
+
+#[gpui::test]
+fn a_space_the_core_keeps_says_so_and_leaves_nothing_to_undo(cx: &mut TestAppContext) {
+    let (shell, host) = window(cx);
+    host.keeps_spaces.set(true);
+    shell.update(cx, |shell, cx| {
+        shell.run(Command::ChangeProfile(Some(2)), "menu", cx)
+    });
+    assert!(host.take_edits().is_empty());
+    let (message, detail, _) = host.confirming.borrow_mut().take().expect("it says why");
+    assert_eq!(message, "“One” couldn't move to the “Work” profile");
+    assert_eq!(detail, "It stays in “Default”, with its tabs.");
+    assert!(host.undo_toasts.borrow().is_empty());
+    shell.update(cx, |shell, cx| assert!(!shell.undo(cx)));
+    assert!(host.take_edits().is_empty());
+}
+
+#[gpui::test]
+fn an_undo_the_core_refuses_says_so_and_leaves_nothing_to_redo(cx: &mut TestAppContext) {
+    let (shell, host) = window(cx);
+    shell.update(cx, |shell, cx| {
+        shell.run(Command::ChangeProfile(Some(2)), "menu", cx)
+    });
+    assert_eq!(host.take_edits(), ["space 1 profile 2"]);
+    land(
+        &shell,
+        cx,
+        vec![space(1, "One", 2), space(2, "Two", 1), space(3, "Three", 2)],
+    );
+    host.keeps_spaces.set(true);
+    shell.update(cx, |shell, cx| shell.undo(cx));
+    let (message, _, _) = host.confirming.borrow_mut().take().expect("it says why");
+    assert_eq!(message, "“One” couldn't move to the “Default” profile");
+    host.keeps_spaces.set(false);
+    shell.update(cx, |shell, cx| assert!(!shell.redo(cx)));
+    assert!(host.take_edits().is_empty());
 }
 
 #[gpui::test]
@@ -316,5 +415,33 @@ fn delete_profile_is_in_the_space_menu_for_the_spaces_profile(cx: &mut TestAppCo
     assert_eq!(
         told,
         ["Delete the “Work” profile?: Delete Profile / Cancel / "]
+    );
+}
+
+#[gpui::test]
+fn a_profile_whose_space_the_core_keeps_is_not_deleted(cx: &mut TestAppContext) {
+    let (shell, host) = window(cx);
+    host.keeps_spaces.set(true);
+    shell.update(cx, |shell, cx| {
+        shell.run(Command::DeleteProfile(Some(2)), "menu", cx)
+    });
+    answer(cx, &host, 0);
+    let (message, detail, _) = host.confirming.borrow_mut().take().expect("it says why");
+    assert_eq!(message, "The “Work” profile wasn't deleted");
+    assert_eq!(
+        detail,
+        "“Three” couldn't move to the “Default” profile, so “Work” stays with it."
+    );
+    land(
+        &shell,
+        cx,
+        vec![space(1, "One", 1), space(2, "Two", 1), space(3, "Three", 1)],
+    );
+    assert!(
+        !host
+            .take_edits()
+            .iter()
+            .any(|edit| edit.starts_with("delete profile")),
+        "the profile was deleted with its Space still in it"
     );
 }

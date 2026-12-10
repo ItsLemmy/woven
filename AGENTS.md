@@ -6,14 +6,14 @@ Open-source Arc-style browser: ungoogled-chromium (`engine/`, C++ core in `core/
 
 1. **Speed is the product.** Meet `docs/roadmap.md`'s hot-path gate (tab switch, new tab, command bar, launch): no JS UI runtime, no off-screen page rendering, no idle polling timers, no avoidable per-tab work.
 2. **Cannot be taken away.** GPL-3.0-or-later (`site/` is MIT). No license/entitlement checks, paid features, ads, or data selling; user-data services stay self-hostable.
-3. **Agents get sessions, never secrets.** Agents act in logged-in http(s) sessions, never read passwords, cookies, or autofill, and never run arbitrary page JS. New agent capabilities ship with permission check, confirmation UI, and activity log together.
+3. **Agents get sessions, never secrets.** Agents act in logged-in http(s) sessions, never read passwords, cookies, or autofill (an opt-in `sign_in` fills unseen), or run arbitrary page JS. New agent capabilities ship with permission check, confirmation UI, and activity log.
 4. **Arc's feel, woven's look.** Arc's structure/behavior/timings (Dia's command bar & motion, 1-frame open) are the baseline unless strictly better and justified in its PR. Look (`app/design/tokens.toml`) is woven's own; never import other browsers' assets or names. Follow `docs/ux-principles.md` for unmeasured surfaces. **Woven 2.0** (Blueprint) supersedes Arc/Dia where they differ: neutral Liquid Glass floating rail with page-aware auto-slimming, 34 px cell grammar, One Field (`⌘T`/`⌘F`), global Agents with Co-Browse Split and amber handoff, Stage Overview, 5-room Settings. Cite this direction instead of per-difference Arc justification; Arc timings still hold elsewhere.
 5. **Privacy strict by default.** Crash reports (EU Sentry) and daily counts are opt-in; WebRTC uses `default_public_interface_only` (or relay behind proxy); web platform defaults stay strict.
 
 ## Glossary
 
 - **Space** (tabs, pinned tabs, theme color) vs **profile** (cookies, history, logins, extensions; shared by multiple Spaces).
-- **Agent**: external MCP client or user's own `claude`/`codex` CLI working in an **Agent Space** (never a built-in assistant). **Handoff**: pausing an agent tab for user sign-in, 2FA, or CAPTCHA.
+- **Agent**: external MCP client, or a thread on the user's own login or API key for any provider at full parity (their `claude`/`codex` CLI, or woven's own loop for an API-key account; no woven-hosted AI account), working in an **Agent Space**. **Handoff**: pausing an agent tab for user sign-in, 2FA, or CAPTCHA.
 
 ## Owner-machine safety
 
@@ -29,7 +29,7 @@ Open-source Arc-style browser: ungoogled-chromium (`engine/`, C++ core in `core/
 ## Cross-surface checklist
 
 Walk before calling work done:
-- **UI & agents**: one core API; agent paths need permission rule + activity log.
+- **UI & agents**: one core API (agent paths: invariant 3).
 - **UI primitives (`woven-primitives`)**: check `app/crates/woven-primitives/CATALOG.md` before hand-rolling UI behavior; skin via `.style_part`/`.unstyled().render`, and follow `app/crates/woven-primitives/AGENTS.md` for new reusable behavior.
 - **Keyboard focus**: test with focus in both the page and GPUI (`tab_key_before_page` / `tab_key_unhandled`).
 - **Overlays over pages**: child windows (`AddOver`); close on outside click before dispatch, reclaim keyboard if Chromium steals focus on commit, draw before showing, start motion on first visible frame (`window.is_visible()`).

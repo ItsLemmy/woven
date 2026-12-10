@@ -596,7 +596,8 @@ event_now() {
 event_within() {
   local secs=$1 deadline
   shift
-  deadline=$((SECONDS + secs))
+  # dash has no $SECONDS; an empty one made every wait give up after its first look.
+  deadline=$((${SECONDS:-$(date +%s)} + secs))
   drive_events_file
   wait_begins
   while :; do
@@ -606,7 +607,7 @@ event_within() {
       fail "the app exited during a wait for $* in step $step; the step's events:
 $(step_events)"
     fi
-    [ "$SECONDS" -lt "$deadline" ] || break
+    [ "${SECONDS:-$(date +%s)}" -lt "$deadline" ] || break
     sleep 0.02
   done
   event_missed="waited $secs s for $* in step $step; the step's events:
@@ -751,12 +752,21 @@ settings_drew() {
   fi
   fail "Settings didn't draw ${1:-its tab}; no report of its window's visibility came since the command"
 }
+# Woven 2.0's Settings window opens, then shows its General room ($1: the failure's words).
 settings_on_general() {
-  expect '^browser: settings shown Overview$' "$1"
-  settings_drew Overview
-  send clickkey $(drawn "toolbar General")
-  expect '^browser: settings tab General$' "a click on General didn't show its section"
-  settings_drew General
+  expect '^browser: ui2 settings opened$' "$1"
+  settings_room general General "a click on General didn't show its room"
+}
+# Clicks Settings' room $1 (its probe id's end, such as general or syncaccount) and waits for the
+# driven state to name room $2 there ($3: the failure's words).
+settings_room() {
+  send clickid "settings-room-$1"
+  for _ in $(seq 50); do
+    send state
+    logged "\"settings_room\":\"$2\"" && return 0
+    sleep 0.1
+  done
+  fail "$3: $(since | grep '^browser: ui2 state' | tail -1)"
 }
 drawn() {
   for _ in $(seq 100); do
@@ -807,7 +817,8 @@ click_in_sight() {
 }
 new_window_bar() {
   expect '^browser: command new-tab via new window$' "the new window didn't ask for ⌘T's bar"
-  expect '^browser: resting field has the keyboard$' "the new window's resting bar didn't take the caret"
+  expect '^browser: ui2 field shown NewTab$' "the new window didn't open One Field"
+  expect '^browser: field Search or enter address has the keyboard$' "the new window's One Field didn't take the caret"
   [ -z "${1:-}" ] || ../tools/window-screenshot.sh "$pid" "$1" all || fail "no window to capture"
 }
 resting_key() {
@@ -1030,8 +1041,10 @@ switch() {
   send key $1
   expect "^browser: selected $2 in " "key $1 didn't show tab $2 of \"$(today)\""
 }
+# The centre of Today's row $1 in the rail, newest on top: below the Space chip and New Tab, 34 px
+# a row, and inside the collapsed rail's 48 px so it holds at any width.
 row() {
-  echo "100 $((86 + 42 + 6 + 34 * ($1 + 1) + 17))"
+  echo "24 $((162 + 34 * $1 + 17))"
 }
 cpu() {
   if windows; then
@@ -1075,7 +1088,12 @@ runner_cpu() {
   echo "${model:-a CPU that names no model}, ${count:-an unknown number of} CPUs"
 }
 
+# Woven 2.0's page sits flush beside the rail, as wide as the rail leaves it, with square corners:
+# at the rail's width from the driven state, at $2's width if it's a number, or filling the window
+# for fills and inset.
 check_layout() {
+  send state
+  rail=$(since | sed -n 's/^browser: ui2 state .*"rail_width":\([0-9]*\).*/\1/p' | tail -1)
   send layout
   layout=$(sed -n "/^browser: drive $step: /,\$p" "$log" | grep -m1 '^browser: layout')
   content=$(echo "$layout" | sed 's/^browser: layout content \([0-9]*x[0-9]*\),.*/\1/')
@@ -1084,12 +1102,12 @@ check_layout() {
   ui=$(echo "$layout" | sed -n 's/.*GPUIView \([-0-9,]* [0-9x]*\).*/\1/p')
   width=${content%x*}
   height=${content#*x}
-  left=228
+  left=${rail:-0}
   case "${2:-}" in [0-9]*) left=$2 ;; esac
-  expected="$left,8 $((width - left - 8))x$((height - 16))"
-  expected_radius=10
-  [ "${2:-}" = fills ] && expected="0,0 $content" && expected_radius=
-  [ "${2:-}" = inset ] && expected="0,0 $content" && expected_radius=
+  expected="$left,0 $((width - left))x$height"
+  expected_radius=
+  [ "${2:-}" = fills ] && expected="0,0 $content"
+  [ "${2:-}" = inset ] && expected="0,0 $content"
   [ "$view" = "$expected" ] || fail "$1: the page view is at $view in a $content window"
   [ "$radius" = "$expected_radius" ] ||
     fail "$1: the page's corners have a radius of ${radius:-0}, not ${expected_radius:-0}"
@@ -1108,7 +1126,9 @@ await_active() {
       [ "$active" = 1 ] && return 0
       sleep 0.1
     done
-    [ "$try" = 2 ] || open -a "$app"
+    # On the private stage display the app is never the front app, and open -a would bring it
+    # forward on the real screen.
+    [ "$try" = 2 ] || [ -n "${HEADLESS_STAGE_DISPLAY:-}" ] || open -a "$app"
   done
   fail "$1: $(grep '^browser: app activated ' "$log" | tail -1)"
 }
@@ -1132,13 +1152,12 @@ bar_event() {
 }
 bar_shown() { bar_event shown "$@"; }
 bar_hidden() { bar_event hidden "$@"; }
+# Runs command $2 (its menu name; $1 the name it logs). Woven 2.0's One Field searches and asks but
+# lists no commands, so the driver runs the command by name, as the menu would ($3, what the classic
+# command bar was typed, is kept for its callers).
 bar_command() {
-  send key l cmd
-  event_within 10 ui overlay.shown command-bar || fail "⌘L didn't open the command bar: $event_missed"
-  send type "$3"
-  expect "^browser: command bar commands \"$3\": $2" "the command bar didn't find $2 first"
-  send key return
-  expect "^browser: command $1 via command bar\$" "$2 didn't run from the command bar"
+  send run "$2"
+  expect "^browser: command $1 via drive\$" "$2 didn't run"
 }
 history_key() {
   send key "$1" cmd

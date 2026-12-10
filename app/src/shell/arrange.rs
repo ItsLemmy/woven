@@ -62,6 +62,7 @@ impl Shell {
             return;
         }
         self.close_boost_card(cx);
+        self.end_block_pick(cx);
         self.stop_arrange(cx);
         log!("browser: arrange {tab} started");
         let palette = &self.palette;

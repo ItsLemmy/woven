@@ -1,16 +1,18 @@
 use gpui::Context;
 
+use super::hooks::HookEvent;
 use super::tier::{self, Stop, Tier, Why};
 use super::tool::wait::Event;
 use super::{
-    Act, Agents, CHANGES_ASK, DOWNLOADS, FENCED, Refused, UNSAVED, act_of, page, site, tools,
+    Act, Agents, CHANGES_ASK, DOWNLOADS, FENCED, Refused, UNSAVED, act_of, offered, page, site,
+    tools,
 };
 
 pub const ACCESS_ACTION: &str = "access";
 
 pub(super) const ACTS: [&str; 5] = ["click", "type", "select_option", "press_key", "drag"];
 
-pub(super) const IN_USE_ANSWERS: [&str; 33] = [
+pub(super) const IN_USE_ANSWERS: [&str; 34] = [
     "read_file",
     "list_tabs",
     "your_tabs",
@@ -21,6 +23,7 @@ pub(super) const IN_USE_ANSWERS: [&str; 33] = [
     "snapshot",
     "read_page",
     "page_log",
+    super::offered::LIST,
     "scroll",
     "screenshot",
     "wait",
@@ -141,6 +144,7 @@ impl Agents {
             (Some(DOWNLOADS), _) => Some(Why::Download),
             (Some(UNSAVED), _) => Some(Why::Discard),
             (Some(CHANGES_ASK), _) => Some(Why::Request),
+            (Some(offered::RUNS_PAGE_CODE), sensitive) => Some(sensitive.unwrap_or(Why::Act)),
             (Some(_), sensitive) => Some(sensitive.unwrap_or(Why::Sensitive)),
             (None, Some(sensitive)) if ACTS.contains(&act.action) => Some(sensitive),
             (None, _) if ACTS.contains(&act.action) => Some(Why::Act),
@@ -260,27 +264,39 @@ impl Agents {
             && (self.outlines.get(&act.tab))
                 .is_some_and(|outline| outline.asks_for_card(act.element));
         let tab = act.page();
+        let mut asked = false;
         if let Some(task) = key.as_deref().and_then(|key| self.task_mut(key)) {
             let (after, traced) = (task.messages.len(), task.trace.len());
             match (task.stops.iter_mut()).find(|stop| stop.same(&act.agent, tab, &at, why, tier)) {
                 Some(stop) => stop.count += 1,
-                None => task.stops.push(Stop {
-                    agent: act.agent.clone(),
-                    tab,
-                    at: at.clone(),
-                    site: tier::plain(&site),
-                    doing,
-                    kind,
-                    why,
-                    tier,
-                    count: 1,
-                    appeared: std::time::Instant::now(),
-                    after,
-                    traced,
-                    settled: false,
-                    pays,
-                }),
+                None => {
+                    asked = true;
+                    task.stops.push(Stop {
+                        agent: act.agent.clone(),
+                        tab,
+                        at: at.clone(),
+                        site: tier::plain(&site),
+                        doing,
+                        kind,
+                        why,
+                        tier,
+                        count: 1,
+                        appeared: std::time::Instant::now(),
+                        after,
+                        traced,
+                        settled: false,
+                        pays,
+                    })
+                }
             }
+        }
+        if asked {
+            self.hook(
+                HookEvent::AgentAsked,
+                &act.agent,
+                (act.connection, act.call),
+                cx,
+            );
         }
         log!(
             "browser: agent {} stopped {why:?} at {}: {at}",

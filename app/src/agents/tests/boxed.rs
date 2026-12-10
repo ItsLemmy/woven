@@ -245,8 +245,8 @@ fn where_there_is_no_box_claude_code_never_starts(cx: &mut TestAppContext) {
     assert!(!ran(&run, 1), "Claude Code started with no box");
     assert!(boxes.asked().is_empty());
     assert_eq!(why_failed(&run, &agent, cx), "Claude couldn't start.");
-    let codex = crate::agents::wall::runs(Cli::Codex, Err(Unavailable::NotBuilt));
-    assert_eq!(codex, crate::agents::wall::Runs::Unboxed);
+    let agy = crate::agents::wall::runs(Cli::Agy, Err(Unavailable::NotBuilt));
+    assert_eq!(agy, crate::agents::wall::Runs::Unboxed);
 }
 
 #[gpui::test]

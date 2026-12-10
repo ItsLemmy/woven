@@ -4,7 +4,6 @@ use std::sync::mpsc;
 use gpui::Context;
 
 use super::files::read::Pdf;
-use super::runner::Cli;
 use super::{Act, Agents, ToolResult};
 
 pub(super) type PdfDone = Box<dyn FnOnce(&mut Agents, Pdf, &mut Context<Agents>)>;
@@ -28,8 +27,7 @@ pub(super) const NO_FILES: &str =
 
 impl Agents {
     pub(super) fn has_files(&self, agent: &str) -> bool {
-        self.task(agent)
-            .is_some_and(|task| task.cli().is_some() && task.cli() != Some(Cli::Codex))
+        self.task(agent).is_some_and(|task| task.cli().is_some())
     }
 
     pub(super) fn read_pdf(

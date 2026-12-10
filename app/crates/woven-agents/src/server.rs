@@ -46,6 +46,7 @@ pub struct Switches {
     pub threads: Arc<AtomicBool>,
     pub others: Arc<AtomicBool>,
     pub your_tabs: Arc<AtomicBool>,
+    pub page_tools: Arc<AtomicBool>,
 }
 
 impl Default for Switches {
@@ -54,6 +55,16 @@ impl Default for Switches {
             threads: Arc::default(),
             others: Arc::default(),
             your_tabs: Arc::new(AtomicBool::new(true)),
+            page_tools: Arc::new(AtomicBool::new(true)),
+        }
+    }
+}
+
+impl Switches {
+    pub fn shown(&self) -> tools::Shown {
+        tools::Shown {
+            your_tabs: self.your_tabs.load(Ordering::SeqCst),
+            offered: self.page_tools.load(Ordering::SeqCst),
         }
     }
 }
@@ -630,8 +641,7 @@ fn message(shared: &Shared, number: u64, agent: &str, line: &str) -> Option<Valu
         "initialize" => initialize(shared, number, agent, &params),
         "ping" => json!({}),
         "tools/list" => {
-            let your_tabs = shared.switches.your_tabs.load(Ordering::SeqCst);
-            json!({ "tools": tools::listed(agent, your_tabs) })
+            json!({ "tools": tools::listed(agent, shared.switches.shown()) })
         }
         "tools/call" if !initialized(shared, number) => {
             return Some(error(id, -32002, "Send initialize first."));

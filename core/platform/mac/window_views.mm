@@ -12,7 +12,9 @@
 #include <vector>
 
 #include "base/apple/foundation_util.h"
+#include "base/functional/bind.h"
 #include "base/functional/callback.h"
+#include "base/functional/callback_helpers.h"
 #include "base/scoped_observation.h"
 #include "base/strings/stringprintf.h"
 #include "base/task/sequenced_task_runner.h"
@@ -855,6 +857,10 @@ void ScalePages(views::Widget* widget, double scale) {
   [view scalePages];
 }
 
+double PointsPerDip(views::Widget*) {
+  return 1;
+}
+
 gfx::PointF LaidOutPagePoint(gfx::NativeView, const gfx::PointF& point) {
   return point;
 }
@@ -1073,6 +1079,49 @@ bool FocusSettledOnActivation() {
 }
 
 void PassPointerThrough(views::Widget*) {
+}
+
+void FloatOverOtherApps(views::Widget* widget) {
+  widget->SetActivationIndependence(true);
+  widget->SetCanAppearInExistingFullscreenSpaces(true);
+  // Independence also turns off canHide, so ⌘H would leave the window on screen.
+  widget->GetNativeWindow().GetNativeNSWindow().canHide = YES;
+}
+
+bool OnOtherSpace(views::Widget* widget) {
+  NSWindow* window = widget->GetNativeWindow().GetNativeNSWindow();
+  return window.visible && !window.onActiveSpace;
+}
+
+base::ScopedClosureRunner WatchSpaceSwitches(base::RepeatingClosure switched) {
+  NSNotificationCenter* center = NSWorkspace.sharedWorkspace.notificationCenter;
+  id observer = [center addObserverForName:NSWorkspaceActiveSpaceDidChangeNotification
+                                    object:nil
+                                     queue:NSOperationQueue.mainQueue
+                                usingBlock:^(NSNotification*) {
+                                  switched.Run();
+                                }];
+  return base::ScopedClosureRunner(base::BindOnce(
+      [](NSNotificationCenter* center, id observer) { [center removeObserver:observer]; }, center,
+      observer));
+}
+
+bool AppIsActive() {
+  return NSApp.active;
+}
+
+void WhenAppActive(base::OnceClosure active) {
+  auto run = std::make_shared<base::OnceClosure>(std::move(active));
+  __block id observer = nil;
+  observer = [NSNotificationCenter.defaultCenter
+      addObserverForName:NSApplicationDidBecomeActiveNotification
+                  object:NSApp
+                   queue:NSOperationQueue.mainQueue
+              usingBlock:^(NSNotification*) {
+                [NSNotificationCenter.defaultCenter removeObserver:observer];
+                observer = nil;
+                std::move(*run).Run();
+              }];
 }
 
 base::ScopedClosureRunner WatchOutlineMoves(views::Widget*,

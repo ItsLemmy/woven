@@ -194,26 +194,6 @@ fn an_outside_agent_has_no_file_tools(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_codex_thread_is_handed_no_file_tools(cx: &mut TestAppContext) {
-    for agent in ["task-1", "task-1-1"] {
-        let (codex, claude) = (
-            tools::handed(agent, Cli::Codex),
-            tools::handed(agent, Cli::Claude),
-        );
-        for tool in tools::FILE_TOOLS {
-            assert!(
-                !codex.contains(&tool.to_string()) && claude.contains(&tool.to_string()),
-                "{agent} {tool}"
-            );
-        }
-    }
-    let thread = Thread::new("codex", Cli::Codex, Tier::Work, cx);
-    let read = thread.read(&thread.at("home/Taxes/notes.txt"), cx);
-    assert!(read.error && read.text.starts_with("Not done:"), "{read:?}");
-    assert!(!read.text.contains("first"));
-}
-
-#[gpui::test]
 fn a_thread_reads_a_text_file_in_its_folder(cx: &mut TestAppContext) {
     let thread = Thread::new("text", Cli::Claude, Tier::Work, cx);
     let read = thread.read("notes.txt", cx);

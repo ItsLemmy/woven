@@ -83,6 +83,14 @@ source_set("ad_block_off_sites") {
   public_deps = [ "//base" ]
 }
 
+source_set("page_tools") {
+  sources = [
+    "page_tools.cc",
+    "page_tools.h",
+  ]
+  public_deps = [ "//base" ]
+}
+
 source_set("grant_lists") {
   sources = [
     "grant_lists.cc",
@@ -565,6 +573,10 @@ source_set("page_dialog_take") {
   sources = [ "page_dialog_take.h" ]
 }
 
+source_set("app_scale") {
+  sources = [ "app_scale.h" ]
+}
+
 source_set("alt_tap_rule") {
   sources = [ "alt_tap_rule.h" ]
 }
@@ -866,6 +878,14 @@ source_set("agent_point_rule") {
   deps = [ ":ax_text" ]
 }
 
+source_set("delayed_end") {
+  sources = [
+    "delayed_end.cc",
+    "delayed_end.h",
+  ]
+  public_deps = [ "//base" ]
+}
+
 source_set("agent_file_field_rule") {
   sources = [
     "agent_file_field_rule.cc",
@@ -908,6 +928,14 @@ source_set("secure_connections_rule") {
     "secure_connections_rule.h",
   ]
   public_deps = [ ":agent_space_rule" ]
+}
+
+source_set("agent_sign_in_rule") {
+  sources = [
+    "agent_sign_in_rule.cc",
+    "agent_sign_in_rule.h",
+  ]
+  deps = [ "//base" ]
 }
 
 source_set("agent_splash_rule") {
@@ -1080,6 +1108,7 @@ source_set("browser_core") {
     "api_internal.h",
     "api_kept.cc",
     "api_page.cc",
+    "api_page_tools.cc",
     "api_platform.cc",
     "api_profile.cc",
     "api_settings.cc",
@@ -1294,6 +1323,7 @@ source_set("browser_core") {
     ":native_ad_block_lists",
     ":ad_block_off_sites",
     ":grant_lists",
+    ":page_tools",
     ":system_engine_choices",
     ":system_engine_cookies",
     ":ad_block_page",
@@ -1312,6 +1342,7 @@ source_set("browser_core") {
     ":dialog_take_back_rule",
     ":page_dialog_take",
     ":alt_tap_rule",
+    ":app_scale",
     ":overlay_lend",
     ":live_folder_rule",
     ":pinned_url",
@@ -1346,6 +1377,7 @@ source_set("browser_core") {
     ":tab_background",
     ":top_bar_probe_rule",
     ":agent_file_field_rule",
+    ":delayed_end",
     ":agent_interstitial_rule",
     ":agent_point_rule",
     ":held_files_rule",
@@ -1353,6 +1385,7 @@ source_set("browser_core") {
     ":agent_space_rule",
     ":link_preview_rule",
     ":secure_connections_rule",
+    ":agent_sign_in_rule",
     ":agent_splash_rule",
     ":agent_reply_limit",
     ":popup_hold",
@@ -1691,9 +1724,11 @@ source_set("browser_core") {
 test("browser_core_unittests") {
   sources = [
     "ad_block_carry_unittest.cc",
+    "app_scale_unittest.cc",
     "ad_block_list_check_unittest.cc",
     "ad_block_off_sites_unittest.cc",
     "grant_lists_unittest.cc",
+    "page_tools_unittest.cc",
     "system_engine_choices_unittest.cc",
     "system_engine_cookies_unittest.cc",
     "system_page_favicon_unittest.cc",
@@ -1733,6 +1768,7 @@ test("browser_core_unittests") {
     "tab_background_unittest.cc",
     "top_bar_probe_rule_unittest.cc",
     "agent_file_field_rule_unittest.cc",
+    "delayed_end_unittest.cc",
     "agent_interstitial_rule_unittest.cc",
     "agent_point_rule_unittest.cc",
     "held_files_rule_unittest.cc",
@@ -1743,6 +1779,7 @@ test("browser_core_unittests") {
     "link_preview_rule_unittest.cc",
     "secure_connections_rule_unittest.cc",
     "error_page_unittest.cc",
+    "agent_sign_in_rule_unittest.cc",
     "agent_splash_rule_unittest.cc",
     "agent_download_hold_unittest.cc",
     "download_file_removed_unittest.cc",
@@ -1811,6 +1848,7 @@ test("browser_core_unittests") {
     ":ad_block_list_check",
     ":ad_block_off_sites",
     ":grant_lists",
+    ":page_tools",
     ":system_engine_choices",
     ":system_engine_cookies",
     "//components/favicon/core",
@@ -1830,6 +1868,7 @@ test("browser_core_unittests") {
     ":dialog_take_back_rule",
     ":page_dialog_take",
     ":alt_tap_rule",
+    ":app_scale",
     ":overlay_lend",
     ":live_folder_rule",
     ":native_ad_block_lists",
@@ -1854,6 +1893,7 @@ test("browser_core_unittests") {
     ":tab_background",
     ":top_bar_probe_rule",
     ":agent_file_field_rule",
+    ":delayed_end",
     ":agent_interstitial_rule",
     ":agent_point_rule",
     ":held_files_rule",
@@ -1864,6 +1904,7 @@ test("browser_core_unittests") {
     ":link_preview_rule",
     ":secure_connections_rule",
     ":error_page",
+    ":agent_sign_in_rule",
     ":agent_splash_rule",
     ":agent_download_hold",
     ":download_file_removed",

@@ -191,59 +191,6 @@ fn removing_asks_the_assistant_for_the_tasks_folder_alone_then_removes_it() {
 }
 
 #[cfg(unix)]
-const CODEX: &str = r#"#!/bin/sh
-[ "$1" = app-server ] || exit 0
-printf '%s\n' "$CODEX_HOME" > "$0.home"
-while IFS= read -r line; do
-  printf '%s\n' "$line" >> "$0.asked"
-  id=$(printf '%s' "$line" | sed -n 's/^{"id":\([0-9]*\),.*/\1/p')
-  case "$line" in
-    *'"method":"initialize"'*) printf '{"id":%s,"result":{}}\n' "$id" ;;
-    *'"method":"thread/list"'*) printf '{"id":%s,"result":{"data":[{"id":"thread-a"},{"id":"thread-b"}]}}\n' "$id" ;;
-    *'"method":"thread/delete"'*) printf '{"id":%s,"result":{}}\n' "$id" ;;
-  esac
-done
-"#;
-
-#[cfg(unix)]
-#[test]
-fn removing_a_codex_task_deletes_its_threads_in_its_home_of_ilos() {
-    let dir = profile("codex");
-    let (root, id) = (dir.join(FOLDER), Id::new());
-    let program = script_in(&dir, CODEX);
-    std::fs::create_dir_all(folder(&root, &id)).unwrap();
-    assert!(remove(Cli::Codex, &program, None, &root, &id));
-    let home = std::fs::read_to_string(format!("{}.home", program.display())).unwrap();
-    assert_eq!(home.trim_end(), crate::codex::home().to_str().unwrap());
-    let asked = std::fs::read_to_string(format!("{}.asked", program.display())).unwrap();
-    let asked: Vec<Value> = (asked.lines())
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
-    let methods: Vec<&str> = (asked.iter())
-        .map(|line| line["method"].as_str().unwrap())
-        .collect();
-    assert_eq!(
-        methods,
-        [
-            "initialize",
-            "initialized",
-            "thread/list",
-            "thread/delete",
-            "thread/delete"
-        ]
-    );
-    let folder = folder(&root, &id);
-    let cwd = asked[2]["params"]["cwd"].as_array().unwrap();
-    assert!(
-        cwd.contains(&Value::from(folder.to_str().unwrap())),
-        "{cwd:?}"
-    );
-    assert_eq!(asked[3]["params"]["threadId"], "thread-a");
-    assert_eq!(asked[4]["params"]["threadId"], "thread-b");
-    assert!(!folder.exists());
-}
-
-#[cfg(unix)]
 #[test]
 fn an_assistant_with_nothing_for_the_folder_counts_as_removed() {
     let dir = profile("nothing");
@@ -616,4 +563,31 @@ fn removing_a_boxed_threads_folders_asks_the_assistant_nothing() {
     assert!(!folder(&root, &id).exists());
     assert!(theirs.join("conversation.jsonl").exists());
     assert!(remove_projects(&[own], &root, &id));
+}
+
+#[test]
+fn a_switch_hands_back_the_old_session_and_keeps_the_card() {
+    let (mut kept, old, new) = (Kept::default(), Id::new(), Id::new());
+    kept.hold("task-1", Cli::Claude, old.clone(), "Default", STARTED);
+    let card = kept.of("task-1").unwrap().card.clone();
+    let project = PathBuf::from("/made/up/projects/one");
+    kept.of_mut("task-1")
+        .unwrap()
+        .projects
+        .push(project.clone());
+    assert_eq!(
+        kept.switch("task-1", Road::Program(Cli::Agy), new.clone()),
+        Some((old.clone(), Road::Program(Cli::Claude), vec![project]))
+    );
+    let record = kept.of("task-1").unwrap();
+    assert_eq!(
+        (&record.id, &record.road, &record.card),
+        (&new, &Road::Program(Cli::Agy), &card)
+    );
+    assert!(kept.projects_of(&new).is_empty());
+    assert_eq!(kept.projects_of(&old), Vec::<PathBuf>::new());
+    assert_eq!(
+        kept.switch("task-2", Road::Program(Cli::Agy), Id::new()),
+        None
+    );
 }

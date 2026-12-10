@@ -2,6 +2,7 @@ use futures::channel::mpsc::UnboundedSender;
 use serde_json::Value;
 
 pub mod anthropic;
+pub mod chatgpt;
 pub mod compat;
 pub mod gemini;
 pub mod http;
@@ -19,6 +20,7 @@ pub struct Caps {
     pub structured: bool,
     pub thinking: Thinking,
     pub efforts: Vec<String>,
+    pub effort: Option<String>,
     pub context: u32,
     pub steer: Steer,
 }
@@ -32,6 +34,7 @@ impl Caps {
             structured: false,
             thinking: Thinking::None,
             efforts: Vec::new(),
+            effort: None,
             context,
             steer: Steer::BetweenCalls,
         }
@@ -191,7 +194,16 @@ pub struct Listed {
 
 pub trait Wire: Sync {
     fn maker(&self) -> &'static str;
+    fn id(&self) -> &'static str {
+        self.maker()
+    }
+    fn name(&self) -> &'static str {
+        self.maker()
+    }
     fn home(&self) -> Option<&'static str> {
+        None
+    }
+    fn sign_in(&self) -> Option<&'static crate::oauth::Oauth> {
         None
     }
     fn listing(&self) -> &'static str;
@@ -215,6 +227,8 @@ pub trait Model {
 }
 
 pub static MAKERS: &[&dyn Wire] = &[&anthropic::Anthropic, &openai::OpenAi, &gemini::Gemini];
+
+pub static SIGN_INS: &[&dyn Wire] = &[&chatgpt::ChatGpt];
 
 fn efforts_by_prefix(table: &[(&str, &[&str])], model: &str) -> Vec<String> {
     table

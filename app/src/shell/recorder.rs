@@ -82,6 +82,7 @@ pub(crate) struct Recorder {
     pub(super) over_page_opaque: Cell<bool>,
     pub(super) safe_start: Cell<bool>,
     pub(super) ad_blocking: Cell<bool>,
+    pub(super) picks_ad_filters: Cell<bool>,
     pub(super) recent_reached: Cell<bool>,
     pub(super) updates: Cell<bool>,
     pub(super) nothing_closed: Cell<bool>,
@@ -140,6 +141,7 @@ pub(crate) struct Recorder {
     pub(super) told_choice: RefCell<Option<(String, crate::dialog::Choice)>>,
     pub(super) dialog_busy: Cell<bool>,
     pub(super) warn_profiles: Cell<bool>,
+    pub(super) keeps_spaces: Cell<bool>,
     pub(super) secure_connections: Cell<Option<bool>>,
     pub(super) refuses_secure_connections: Cell<bool>,
     pub(super) favorites_scope: Cell<super::FavoritesScope>,
@@ -947,6 +949,14 @@ impl Browser for Recorder {
         self.ad_blocking.get()
     }
 
+    fn picks_ad_filters(&self) -> bool {
+        self.picks_ad_filters.get()
+    }
+
+    fn add_ad_filter(&self, profile: u64, site: &str, selector: &str, _: &mut App) {
+        self.record(format!("ad filter {profile} {site}##{selector}"))
+    }
+
     fn show_page_dialog(&self, shown: Option<ShownPageDialog>, _: &mut App) {
         match shown {
             Some((tab, dialog, _, rests)) => {
@@ -1352,8 +1362,12 @@ impl Browser for Recorder {
         self.record(format!("space theme {space} {theme}"))
     }
 
-    fn set_space_profile(&self, space: u64, profile: u64, _: &mut App) {
+    fn set_space_profile(&self, space: u64, profile: u64, _: &mut App) -> bool {
+        if self.keeps_spaces.get() {
+            return false;
+        }
         self.edit(format!("space {space} profile {profile}"));
+        true
     }
 
     fn create_profile(&self, name: &str, _: &mut App) -> u64 {

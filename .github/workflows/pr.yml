@@ -234,7 +234,7 @@ jobs:
     timeout-minutes: 360
     permissions:
       contents: read
-      actions: read
+      actions: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -264,8 +264,16 @@ jobs:
           done
           [ -n "$run" ] || full "No Engine on Linux run has packed the core's headers for Chromium ${name#engine-linux-core-}."
           git fetch -q --depth=1 --no-tags origin "$sha" || full "The pack's commit, $sha, can't be fetched."
-          changed=$(git diff --name-only "$sha" HEAD | grep -E \
-            '^engine/(pins\.ini|args\.gn|tree\.sh|check-linux\.sh|linux/|patches/ungoogled-chromium-portablelinux/)|^(core|engine/patches)/(.*/)?([^/]*\.(mojom|proto|pdl|idl|json5|gni?)|BUILD\.gn)$' || true)
+          paths=$(git diff --name-only "$sha" HEAD)
+          changed=$(echo "$paths" | grep -E \
+            '^engine/(pins\.ini|args\.gn|tree\.sh|check-linux\.sh|linux/|patches/ungoogled-chromium-portablelinux/)|^(core|engine/patches)/(.*/)?[^/]*\.(mojom|proto|pdl|idl|json5|gni?)$|^engine/patches/(.*/)?BUILD\.gn$' || true)
+          # A core BUILD.gn that only adds or drops plain .cc/.h sources leaves the pack as good as
+          # it was: the check compiles a new file with the core's flags and notes a dropped one.
+          for gn in $(echo "$paths" | grep -E '^core/(.*/)?BUILD\.gn$' || true); do
+            git diff -U0 "$sha" HEAD -- "$gn" | python3 -I engine/core_syntax.py plain-sources ||
+              changed+=$'\n'"$gn"
+          done
+          changed=$(echo "$changed" | sed '/^$/d')
           [ -z "$changed" ] || full "Since the pack's commit, $sha, this changes what the pack can't follow: $(echo "$changed" | tr '\n' ' ')"
           printf 'run=%s\nname=%s\nsha=%s\n' "$run" "$name" "$sha" >> "$GITHUB_OUTPUT"
           echo "Checking against run $run's $name, built at $sha." | tee -a "$GITHUB_STEP_SUMMARY"
@@ -345,8 +353,44 @@ jobs:
           sudo mkdir /mnt/work
           sudo chown "$USER" /mnt/work
 
+      - id: ccache
+        if: steps.pack.outputs.run == '' || steps.check.outputs.full
+        name: Restore ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: core-linux-ccache-${{ hashFiles('engine/pins.ini') }}-${{ github.sha }}
+          restore-keys: core-linux-ccache-${{ hashFiles('engine/pins.ini') }}-
+
       - if: steps.pack.outputs.run == '' || steps.check.outputs.full
-        run: engine/check-linux.sh /mnt/work
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/ccache
+        run: |
+          command -v ccache >/dev/null || sudo apt-get install -y -qq --no-install-recommends ccache ||
+            { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ccache; }
+          ccache --version | head -1
+          mkdir -p "$CCACHE_DIR"
+          engine/check-linux.sh /mnt/work
+
+      - name: Keep one ccache
+        if: >-
+          (steps.pack.outputs.run == '' || steps.check.outputs.full) && github.event_name == 'push'
+          && github.ref == 'refs/heads/main' && steps.ccache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ${{ steps.ccache.outputs.cache-primary-key }}
+      - if: >-
+          (steps.pack.outputs.run == '' || steps.check.outputs.full) && github.event_name == 'push'
+          && github.ref == 'refs/heads/main' && steps.ccache.outputs.cache-hit != 'true'
+        name: Drop older ccaches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEEP: ${{ steps.ccache.outputs.cache-primary-key }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?key=core-linux-ccache-&per_page=100" \
+            --jq '.actions_caches[] | select(.key != $ENV.KEEP) | .id' |
+            while read -r id; do gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" --silent || true; done
       - if: github.event_name != 'pull_request' || steps.pack.outputs.run == '' || steps.check.outputs.full
         uses: ./.github/actions/tree-proof
         with:
@@ -357,7 +401,7 @@ jobs:
       ${{ needs.changes.outputs.core_linux == 'true' }}
     needs: changes
     name: Core's Mac syntax
-    runs-on: macos-26
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.draft) && 'macos-26' || 'depot-macos-26' }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -471,7 +515,7 @@ jobs:
       ${{ needs.changes.outputs.core_linux == 'true' }}
     needs: changes
     name: Core's Windows syntax
-    runs-on: depot-windows-2022-16
+    runs-on: windows-2022
     timeout-minutes: 30
     permissions:
       contents: read
@@ -658,9 +702,10 @@ jobs:
     name: UI on Linux
     permissions:
       contents: read
-    runs-on: depot-ubuntu-24.04-16
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
+      SCCACHE_BUCKET: ${{ secrets.SCCACHE_BUCKET }}
       RUSTFLAGS: -C link-arg=-fuse-ld=lld
     defaults:
       run:
@@ -676,6 +721,16 @@ jobs:
           packages: libclang-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev lld
       - id: rustc
         run: echo "key=$(rustc -V | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+      - if: env.SCCACHE_BUCKET != ''
+        uses: ./.github/actions/sccache
+        with:
+          bucket: ${{ secrets.SCCACHE_BUCKET }}
+          endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          access-key-id: ${{ secrets.SCCACHE_AWS_ACCESS_KEY_ID }}
+          secret-access-key: ${{ secrets.SCCACHE_AWS_SECRET_ACCESS_KEY }}
+      - uses: taiki-e/install-action@6b2349cbc1edcba9244dea77aef7983f8790a27d # nextest
+        with:
+          tool: nextest
 
       - id: deps-cache
         uses: actions/cache/restore@v4
@@ -766,9 +821,9 @@ jobs:
           if [ -n "$CRATES" ]; then
             args=()
             for c in $CRATES; do args+=(-p "$c"); done
-            cargo test --profile ci "${args[@]}" --lib
+            cargo nextest run --cargo-profile ci --no-fail-fast --no-tests=pass "${args[@]}" --lib
           else
-            cargo test --profile ci --lib
+            cargo nextest run --cargo-profile ci --no-fail-fast --no-tests=pass --lib
           fi
       - id: gpui-linux
         name: Does this change GPUI's Linux code?
@@ -796,6 +851,10 @@ jobs:
         env:
           RUSTUP_TOOLCHAIN: stable
         run: cargo test --release -p gpui_linux --lib --target-dir "$RUNNER_TEMP/gpui-linux"
+      - name: sccache stats
+        if: always() && env.RUSTC_WRAPPER == 'sccache'
+        run: |
+          { echo '### sccache'; echo '```'; sccache --show-stats; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - if: github.event_name != 'pull_request'
         uses: ./.github/actions/tree-proof
         with:
@@ -870,9 +929,10 @@ jobs:
     name: UI on Linux, checks
     permissions:
       contents: read
-    runs-on: depot-ubuntu-24.04-16
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
+      SCCACHE_BUCKET: ${{ secrets.SCCACHE_BUCKET }}
       RUSTFLAGS: -C link-arg=-fuse-ld=lld
     defaults:
       run:
@@ -886,6 +946,16 @@ jobs:
           packages: libclang-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev lld
       - id: rustc
         run: echo "key=$(rustc -V | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+      - if: env.SCCACHE_BUCKET != ''
+        uses: ./.github/actions/sccache
+        with:
+          bucket: ${{ secrets.SCCACHE_BUCKET }}
+          endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          access-key-id: ${{ secrets.SCCACHE_AWS_ACCESS_KEY_ID }}
+          secret-access-key: ${{ secrets.SCCACHE_AWS_SECRET_ACCESS_KEY }}
+      - uses: taiki-e/install-action@6b2349cbc1edcba9244dea77aef7983f8790a27d # nextest
+        with:
+          tool: nextest
 
       - id: deps-cache
         uses: actions/cache/restore@v4
@@ -938,8 +1008,13 @@ jobs:
             exit 1
           }
       - run: cargo check --profile ci --locked --manifest-path linux/Cargo.toml --target-dir target
-      - run: cargo test --profile ci --bin preview
+      - run: cargo nextest run --cargo-profile ci --no-fail-fast --no-tests=pass --bin preview
       - run: cargo check --profile ci --bin mcp-bridge --bin ilo-command
+
+      - name: sccache stats
+        if: always() && env.RUSTC_WRAPPER == 'sccache'
+        run: |
+          { echo '### sccache'; echo '```'; sccache --show-stats; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Prune stale incremental sessions
         if: ${{ steps.incr-cache.outcome == 'success' && steps.incr-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' }}
@@ -969,8 +1044,10 @@ jobs:
     name: UI on macOS
     permissions:
       contents: read
-    runs-on: depot-macos-26
+    runs-on: macos-26
     timeout-minutes: 60
+    env:
+      SCCACHE_BUCKET: ${{ secrets.SCCACHE_BUCKET }}
     defaults:
       run:
         working-directory: app
@@ -982,6 +1059,16 @@ jobs:
 
       - id: rustc
         run: echo "key=$(rustc -V | shasum -a 256 | cut -c1-12)" >> "$GITHUB_OUTPUT"
+      - if: env.SCCACHE_BUCKET != ''
+        uses: ./.github/actions/sccache
+        with:
+          bucket: ${{ secrets.SCCACHE_BUCKET }}
+          endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          access-key-id: ${{ secrets.SCCACHE_AWS_ACCESS_KEY_ID }}
+          secret-access-key: ${{ secrets.SCCACHE_AWS_SECRET_ACCESS_KEY }}
+      - uses: taiki-e/install-action@6b2349cbc1edcba9244dea77aef7983f8790a27d # nextest
+        with:
+          tool: nextest
 
       - id: deps-cache
         uses: actions/cache/restore@v4
@@ -1039,12 +1126,16 @@ jobs:
             cargo check --profile ci --bin Browser
             if [ -d crates/woven-agents ] && git rev-parse -q --verify HEAD^1 >/dev/null &&
               git diff --name-only HEAD^1 HEAD | grep -q '^app/crates/woven-agents/'; then
-              cargo test --profile ci -p woven-agents --lib -- wall::
+              cargo nextest run --cargo-profile ci --no-fail-fast --no-tests=pass -p woven-agents --lib wall::
             fi
           else
-            CARGO_INCREMENTAL=0 cargo test --profile ci --lib
+            CARGO_INCREMENTAL=0 cargo nextest run --cargo-profile ci --no-fail-fast --no-tests=pass --lib
             cargo check --profile ci --bin Browser
           fi
+      - name: sccache stats
+        if: always() && env.RUSTC_WRAPPER == 'sccache'
+        run: |
+          { echo '### sccache'; echo '```'; sccache --show-stats; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - if: github.event_name != 'pull_request'
         uses: ./.github/actions/tree-proof
         with:
@@ -1097,8 +1188,10 @@ jobs:
     name: UI on Windows
     permissions:
       contents: read
-    runs-on: depot-windows-2022-16
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.draft) && 'windows-2022' || 'depot-windows-2022-8' }}
     timeout-minutes: 90
+    env:
+      SCCACHE_BUCKET: ${{ secrets.SCCACHE_BUCKET }}
     defaults:
       run:
         shell: bash
@@ -1118,6 +1211,17 @@ jobs:
           if command -v lld-link >/dev/null 2>&1; then
             echo "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=lld-link" >> "$GITHUB_ENV"
           fi
+      - if: env.SCCACHE_BUCKET != ''
+        uses: ./.github/actions/sccache
+        with:
+          bucket: ${{ secrets.SCCACHE_BUCKET }}
+          endpoint: ${{ secrets.SCCACHE_ENDPOINT }}
+          access-key-id: ${{ secrets.SCCACHE_AWS_ACCESS_KEY_ID }}
+          secret-access-key: ${{ secrets.SCCACHE_AWS_SECRET_ACCESS_KEY }}
+      - if: github.event_name != 'pull_request'
+        uses: taiki-e/install-action@6b2349cbc1edcba9244dea77aef7983f8790a27d # nextest
+        with:
+          tool: nextest
 
       - id: deps-cache
         uses: actions/cache/restore@v4
@@ -1171,7 +1275,7 @@ jobs:
 
       - name: Run unit tests on main / merge group
         if: github.event_name != 'pull_request'
-        run: CARGO_INCREMENTAL=0 cargo test --profile ci --lib
+        run: CARGO_INCREMENTAL=0 cargo nextest run --cargo-profile ci --no-fail-fast --no-tests=pass --lib
       - id: gpui-windows
         name: Does this change GPUI's Windows code?
         env:
@@ -1207,6 +1311,10 @@ jobs:
             exit 1
           }
       - run: cargo check --profile ci --locked --manifest-path windows/Cargo.toml --target-dir target
+      - name: sccache stats
+        if: always() && env.RUSTC_WRAPPER == 'sccache'
+        run: |
+          { echo '### sccache'; echo '```'; sccache --show-stats; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - if: github.event_name != 'pull_request'
         uses: ./.github/actions/tree-proof
         with:

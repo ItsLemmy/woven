@@ -391,14 +391,15 @@ fn a_profile_from_before_zen_1_18_says_so_and_its_bookmarks_still_come() {
     let home = copied("zen-before-1-18", TWO_PROFILES);
     bookmarked(&home, "Profiles/old.default");
     let zen = zen(&home);
-    let found = super::read(&zen).unwrap().unwrap();
     assert_eq!(
-        found.note,
+        super::note(&zen),
         Some(Note {
             said: BEFORE_1_18,
             action: None
         })
     );
+    let found = super::read(&zen).unwrap().unwrap();
+    assert_eq!(found.note, None);
     assert_eq!(found.spaces.len(), 3);
     let picked = [Kind::Spaces, Kind::Bookmarks];
     let found = read::read(&zen, &picked, SystemTime::now()).unwrap();
@@ -428,6 +429,21 @@ fn a_zen_with_no_sessions_file_offers_only_its_bookmarks_and_history() {
     let found = read::read(&zen, &[Kind::Bookmarks], SystemTime::now()).unwrap();
     assert_eq!(found.spaces.len(), 1);
     assert_eq!(found.spaces[0].from, SpaceFrom::Bookmarks);
+    assert_eq!(found.note.map(|note| note.said), Some(BEFORE_1_18));
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn a_zen_whose_profiles_all_have_sessions_says_nothing() {
+    let home = copied(
+        "zen-all-sessions",
+        "[Profile0]\nName=Default (release)\nIsRelative=1\nPath=Profiles/made-up.Default (release)\n",
+    );
+    bookmarked(&home, PROFILE);
+    let zen = zen(&home);
+    assert_eq!(super::note(&zen), None);
+    let found = read::read(&zen, &[Kind::Spaces], SystemTime::now()).unwrap();
+    assert_eq!(found.note, None);
     fs::remove_dir_all(home).unwrap();
 }
 

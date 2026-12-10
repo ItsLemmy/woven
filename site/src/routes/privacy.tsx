@@ -175,9 +175,11 @@ function Privacy() {
       <section id="threads">
         <h2>Threads</h2>
         <p>
-          A thread runs on your own assistant. Signed in to Claude or ChatGPT, woven starts the
-          Claude Code or Codex app on your computer, which signs you in itself: woven never sees
-          your password, token or code, and the sign-in stays on your computer.
+          A thread runs on your own assistant. With Claude, woven starts the Claude Code app on your
+          computer, which signs you in itself. With ChatGPT, you sign in on OpenAI’s own page and
+          woven keeps the token OpenAI gives it in a file only your user can read on this computer,
+          renews it when it runs out, and deletes it when you sign out. woven never sees your
+          password, never shows or logs the token, and never syncs it.
         </p>
         <p>
           While a thread works, its app sends Anthropic or OpenAI what you ask, and what the thread
@@ -316,7 +318,8 @@ function Privacy() {
               count that fails isn't sent again until woven next opens that day, and a day woven
               isn't used sends nothing. The server adds it to that day's totals and keeps only the
               numbers, not your IP address or the time. Like any server, it sees the address the
-              count comes from; ilo-server doesn't keep or log it, but a proxy in front of it could.
+              count comes from; woven's server software doesn't keep or log it, but a proxy in front
+              of it could.
             </p>
             <p>
               It's off until you turn it on: the first switch of the last step when woven first
@@ -379,9 +382,8 @@ function Privacy() {
               devices message each other through it, it sees when and how much, not what they say.
             </p>
             <p>
-              Like any server, it sees the IP address each request comes from. ilo-server, the
-              software it runs, doesn't log addresses, but a proxy in front of it could. Signing out
-              stops it all.
+              Like any server, it sees the IP address each request comes from. The software it runs
+              doesn't log addresses, but a proxy in front of it could. Signing out stops it all.
             </p>
             <p className="hosts">
               <code>sync.wovenbrowser.com</code>
@@ -501,7 +503,7 @@ function Privacy() {
         <p>
           Ask on <a href={`${SOURCE}/issues`}>GitHub</a>. Every change to this page is in{" "}
           <a href={`${SOURCE}/commits/main/site/src/routes/privacy.tsx`}>the site's history</a>.
-          Last changed 27 November 2026.
+          Last changed 8 December 2026.
         </p>
       </section>
     </TextPage>

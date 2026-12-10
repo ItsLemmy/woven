@@ -358,12 +358,49 @@ impl Shell {
         else {
             return;
         };
-        self.browser.set_space_profile(space, profile, cx);
+        if !self.set_space_profile_or_tell(space, profile, cx) {
+            return;
+        }
         let undo = Edit::SpaceProfile {
             space,
             profile: from,
         };
         self.keep(What::MOVE_SPACE_TO_PROFILE, Some(undo), cx);
+    }
+
+    pub(super) fn set_space_profile_or_tell(
+        &mut self,
+        space: u64,
+        profile: u64,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.browser.set_space_profile(space, profile, cx) {
+            return true;
+        }
+        log!("browser: space {space} kept from profile {profile}");
+        let (message, detail) = self.space_kept(space, profile);
+        self.browser
+            .confirm(message, detail, "OK", Box::new(|_| {}), cx);
+        false
+    }
+
+    fn space_kept(&self, space: u64, profile: u64) -> (String, String) {
+        let profile_name = |id: u64| {
+            (self.profiles.iter())
+                .find(|(each, _)| *each == id)
+                .map(|(_, name)| name.clone())
+                .unwrap_or_default()
+        };
+        let entry = self.spaces.iter().find(|each| each.id == space);
+        let name = entry.map(|each| each.name.clone()).unwrap_or_default();
+        let from = profile_name(entry.map_or(0, |each| each.profile));
+        (
+            format!(
+                "“{name}” couldn't move to the “{}” profile",
+                profile_name(profile)
+            ),
+            format!("It stays in “{from}”, with its tabs."),
+        )
     }
 
     pub(super) fn delete_profile(&mut self, profile: Option<u64>, cx: &mut Context<Self>) {
@@ -477,11 +514,25 @@ impl Shell {
     ) {
         log!("browser: delete profile {profile}, spaces {spaces:?} to {stay:?}");
         for &space in spaces {
-            match stay {
+            let left = match stay {
                 Some(to) => self.browser.set_space_profile(space, to, cx),
-                None => {
-                    self.browser.delete_space(space, cx);
-                }
+                None => self.browser.delete_space(space, cx),
+            };
+            if !left {
+                log!("browser: profile {profile} kept, space {space} stayed");
+                let name = (self.profiles.iter())
+                    .find(|(each, _)| *each == profile)
+                    .map(|(_, name)| name.clone())
+                    .unwrap_or_default();
+                let detail = match stay {
+                    Some(to) => self.space_kept(space, to).0,
+                    None => "One of its Spaces couldn't be deleted".to_owned(),
+                };
+                let detail = format!("{detail}, so “{name}” stays with it.");
+                let message = format!("The “{name}” profile wasn't deleted");
+                return self
+                    .browser
+                    .confirm(message, detail, "OK", Box::new(|_| {}), cx);
             }
         }
         let hidden: Vec<u64> = (self.task_spaces.iter())
@@ -599,7 +650,7 @@ impl Shell {
         if profile == 0 {
             return None;
         }
-        self.browser.set_space_profile(space, profile, cx);
+        self.set_space_profile_or_tell(space, profile, cx);
         Some(profile)
     }
 

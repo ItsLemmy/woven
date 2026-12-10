@@ -266,5 +266,33 @@ class Errors(unittest.TestCase):
         self.assertFalse(core_syntax.missing_headers_only("x.cc(1,10): error: expected ';'\n"))
 
 
+class PlainSources(unittest.TestCase):
+    HEAD = "diff --git a/core/BUILD.gn b/core/BUILD.gn\nindex 1..2 100644\n--- a/core/BUILD.gn\n+++ b/core/BUILD.gn\n@@ -1 +1 @@\n"
+
+    def plain(self, *lines):
+        return core_syntax.plain_sources_only(self.HEAD + "\n".join(lines) + "\n")
+
+    def test_added_and_removed_sources_are_plain(self):
+        self.assertTrue(self.plain('+    "new_thing.cc",', '+    "new_thing.h",', '-    "old.cc",'))
+        self.assertTrue(self.plain('+    "platform/linux/x_unittest.cc",', '+    "a/b-c.h"'))
+
+    def test_anything_else_is_not(self):
+        for line in [
+            '+    "//base",',
+            '+    ":dep",',
+            '+    "-Wno-foo",',
+            '+  defines = [ "X" ]',
+            '+    # a comment',
+            '+    "x.mojom",',
+            '+    "x.cc", "y.cc",',
+            '+    "x.cc" ]',
+        ]:
+            self.assertFalse(self.plain('+    "ok.cc",', line), line)
+
+    def test_a_new_or_deleted_file_is_not_plain(self):
+        self.assertFalse(core_syntax.plain_sources_only('new file mode 100644\n+    "x.cc",\n'))
+        self.assertFalse(core_syntax.plain_sources_only(""))
+
+
 if __name__ == "__main__":
     unittest.main()

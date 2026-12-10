@@ -1,0 +1,48 @@
+name: sccache on R2
+description: >-
+  sccache as rustc's wrapper, with an S3/R2 bucket as its cache. Callers run it only when the bucket secret is
+  set (`if: env.SCCACHE_BUCKET != ''`), so a repository without the secrets does none of this. If the server
+  can't start with these settings, rustc stays unwrapped and the job builds as it did.
+inputs:
+  bucket:
+    description: SCCACHE_BUCKET
+    required: true
+  endpoint:
+    description: SCCACHE_ENDPOINT, the R2 or S3 endpoint
+    default: ''
+  access-key-id:
+    description: The bucket's access key id, as AWS_ACCESS_KEY_ID
+    default: ''
+  secret-access-key:
+    description: The bucket's secret access key, as AWS_SECRET_ACCESS_KEY
+    default: ''
+runs:
+  using: composite
+  steps:
+    - uses: taiki-e/install-action@9bef87aa9914e96ca2a1e65b2d799a2e9f8fb2cb # sccache
+      with:
+        tool: sccache
+
+    - shell: bash
+      env:
+        SCCACHE_BUCKET: ${{ inputs.bucket }}
+        SCCACHE_ENDPOINT: ${{ inputs.endpoint }}
+        AWS_ACCESS_KEY_ID: ${{ inputs.access-key-id }}
+        AWS_SECRET_ACCESS_KEY: ${{ inputs.secret-access-key }}
+      run: |
+        # An empty value would be read as a bucket, an endpoint or a key, so each is dropped.
+        for name in SCCACHE_BUCKET SCCACHE_ENDPOINT AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
+          [ -n "${!name}" ] || unset "$name"
+        done
+        [ -z "${SCCACHE_ENDPOINT:-}" ] || export SCCACHE_REGION=auto
+        if ! sccache --start-server; then
+          echo "::warning title=sccache::The server didn't start with these settings, so rustc runs unwrapped."
+          exit 0
+        fi
+        {
+          echo RUSTC_WRAPPER=sccache
+          echo CARGO_INCREMENTAL=0
+          for name in SCCACHE_BUCKET SCCACHE_ENDPOINT SCCACHE_REGION AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
+            [ -z "${!name:-}" ] || echo "$name=${!name}"
+          done
+        } >> "$GITHUB_ENV"

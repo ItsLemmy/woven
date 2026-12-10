@@ -318,6 +318,10 @@ typedef enum bc_agent_failure {
   BC_AGENT_FAILURE_NO_OPTION = 10,
   BC_AGENT_FAILURE_NOT_SECURE = 11,
   BC_AGENT_FAILURE_WENT_ON_NOT_SECURE = 12,
+  BC_AGENT_FAILURE_NOT_SIGNED_IN = 13,
+  // A BC_AGENT_PAGE_SIGN_IN with no |text| found the form but no saved login for the page, so the
+  // host may sign in from another source the user turned on. Nothing was filled.
+  BC_AGENT_FAILURE_NO_SAVED_LOGIN = 14,
 } bc_agent_failure;
 
 typedef struct bc_agent_activity {
@@ -971,6 +975,28 @@ typedef struct bc_api {
   void (*profile_reset_zoom)(bc_id profile, const char* host);
   // A tab's zoom in percent, or 0 while it's at its profile's default zoom.
   int (*tab_zoom_percent)(bc_id tab);
+  // Whether the ad blocker hides cookie notices with uBlock Origin's own cookie-notice lists,
+  // EasyList's and its own, on by default. Setting it turns both lists on or off.
+  bool (*cookie_notices_hidden)(void);
+  void (*set_cookie_notices_hidden)(bool on);
+  // The tools the page in |tab| offers agents through WebMCP (document.modelContext), its top
+  // frame's alone, as a JSON array of {name, title, description, input_schema, read_only}: the
+  // page's own words, which may lie. "[]" when |agent| may not act in the tab. Returns its length.
+  size_t (*agent_page_tools)(const char* agent, bc_id tab, char* out, size_t capacity);
+  // Runs the top frame's tool |name| with |input|, a JSON object, as the page's own code. |done|
+  // is called once, on the main thread, with the page's answer, or NULL when it failed; the answer
+  // lasts only for the call. Returns false, and never calls |done|, when |agent| may not act in
+  // the tab or its top frame offers no tool of that name.
+  bool (*agent_use_page_tool)(const char* agent,
+                              bc_id tab,
+                              const char* name,
+                              const char* input,
+                              void (*done)(void* context, const char* answer),
+                              void* context);
+  // Whether a launch brings each pinned tab back to its pinned URL, not the page it was left on.
+  // Off by default; set_restore_pinned_urls changes it for the next launch.
+  bool (*restore_pinned_urls)(void);
+  void (*set_restore_pinned_urls)(bool restore);
 } bc_api;
 
 BC_EXPORT const bc_api* bc_get_api(uint32_t* size);
@@ -1123,6 +1149,14 @@ BC_EXPORT size_t bc_agent_page_log(const char* agent,
 #define BC_AGENT_PAGE_TYPE_AT 16
 #define BC_AGENT_PAGE_TYPE_AT_SUBMIT 17
 #define BC_AGENT_PAGE_DRAG 18
+// The browser signs in on the page with the profile's one saved login for its exact https origin:
+// |element| is the main frame's password field. It fills, submits and answers as an action does;
+// once the page settles, a filled field still in the page is emptied and the answer is
+// BC_AGENT_FAILURE_NOT_SIGNED_IN. What it filled is never in an answer. With no saved login for the
+// page, it answers BC_AGENT_FAILURE_NO_SAVED_LOGIN. A non-empty |text| is the login itself, as
+// "username\npassword", that the host got from a password manager the user turned on; the browser
+// fills it as it would a saved one and forgets it.
+#define BC_AGENT_PAGE_SIGN_IN 19
 
 #define BC_SECRET_KIND_CARD 1
 #define BC_SECRET_KIND_CODE 2

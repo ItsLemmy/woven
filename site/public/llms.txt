@@ -19,7 +19,7 @@ The name is written lowercase, "woven". It was called ilo until 2026.
 - [woven for Mac](https://wovenbrowser.com/mac): macOS 15 Sequoia or later, on Apple silicon
 - [woven for Windows](https://wovenbrowser.com/windows): 64-bit Windows 10, version 1809, or later
 - [woven for Linux](https://wovenbrowser.com/linux): a Flatpak, for x64
-- [Threads](https://wovenbrowser.com/threads): handing a task to your own Claude Code or Codex, and how far a thread may go
+- [Threads](https://wovenbrowser.com/threads): handing a task to your own Claude or ChatGPT, and how far a thread may go
 - [Spaces](https://wovenbrowser.com/spaces): tabs kept in Spaces, pinned and Today tabs, and how Spaces relate to profiles
 - [MCP server](https://wovenbrowser.com/mcp): Claude Code, Codex or any MCP client working in woven from outside
 - [Help](https://wovenbrowser.com/help): how woven works, threads and what they may do, and answers to common questions

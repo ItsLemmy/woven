@@ -6,8 +6,10 @@ use serde_json::Value;
 
 use super::{Agents, Call, Refused, ToolResult, is_task, task, tools};
 
+mod offered;
 mod own;
 mod page;
+mod sign_in;
 mod tabs;
 pub(super) mod wait;
 
@@ -32,6 +34,7 @@ pub(super) trait AgentTool: Sized {
 pub(super) type Runs = fn(&mut Agents, Called, &mut Context<Agents>);
 
 pub(super) fn named(tool: &str, task: bool) -> Option<Runs> {
+    use offered::*;
     use own::*;
     use page::*;
     use tabs::*;
@@ -41,12 +44,15 @@ pub(super) fn named(tool: &str, task: bool) -> Option<Runs> {
         "your_tabs" => Agents::run_tool::<YourTabs>,
         "read_page" => Agents::run_tool::<ReadPage>,
         "page_log" => Agents::run_tool::<PageLog>,
+        super::offered::LIST => Agents::run_tool::<OfferedTools>,
+        super::offered::USE => Agents::run_tool::<UseOffered>,
         "open_tab" => Agents::run_tool::<OpenTab>,
         "list_profiles" => Agents::run_tool::<ListProfiles>,
         "navigate" | "snapshot" | "click" | "type" | "select" | "press_key" | "scroll"
         | "screenshot" | "click_at" | "type_at" | "drag" => Agents::run_tool::<PageTool>,
         "run_steps" => Agents::run_tool::<RunSteps>,
         "upload" => Agents::run_tool::<Upload>,
+        tools::SIGN_IN => Agents::run_tool::<sign_in::SignIn>,
         #[cfg(unix)]
         "read_file" => Agents::run_tool::<ReadFile>,
         "hand_off" => Agents::run_tool::<HandOff>,

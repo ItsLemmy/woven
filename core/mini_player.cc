@@ -19,6 +19,7 @@
 #include "base/strings/stringprintf.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
+#include "base/timer/timer.h"
 #include "base/values.h"
 #include "browser_core/hooks.h"
 #include "browser_core/mini_player_place.h"
@@ -98,19 +99,67 @@ void GiveKeyboardBack(views::Widget* window) {
   LOG(ERROR) << "browser: mini player pressed gave the keyboard back";
   to->widget()->Activate();
 }
+
+bool g_keyboard_back_on_return = false;
+
+// A click on the Mini Player while another app is in front makes it key without bringing woven
+// forward. Coming back to woven then leaves the keyboard in the player, so the front window
+// takes it, as it would have had the player never been clicked.
+void KeyboardBackOnReturn() {
+  g_keyboard_back_on_return = false;
+  Window* front = Window::Front();
+  if (!g_made || !g_made->IsVisible() || !g_made->IsActive() || !front || !front->widget()) {
+    return;
+  }
+  LOG(ERROR) << "browser: mini player gave the keyboard to its window as the app came back";
+  front->widget()->Activate();
+}
 #endif
 
 class MiniPlayerWatch : public views::WidgetObserver {
  public:
   void Watch(views::Widget* widget) {
+#if BUILDFLAG(IS_MAC)
+    StopFollowingSpaces();
+#endif
     observation_.Reset();
     observation_.Observe(widget);
   }
 
+#if BUILDFLAG(IS_MAC)
+  // The place hook runs before the window's Init(), so the window floats over other apps from
+  // its first show.
+  void OnWidgetCreated(views::Widget* widget) override {
+    platform::FloatOverOtherApps(widget);
+    floated_ = widget->GetWeakPtr();
+  }
+#endif
+
   void OnWidgetVisibilityChanged(views::Widget* widget, bool visible) override {
+#if BUILDFLAG(IS_MAC)
+    if (!visible) {
+      StopFollowingSpaces();
+      return;
+    }
+    if (floated_.get() != widget) {
+      LOG(ERROR) << "browser: mini player shown before it could float over other apps";
+      platform::FloatOverOtherApps(widget);
+      floated_ = widget->GetWeakPtr();
+    }
+    // Shown while another app's full-screen window is in front, the window can land on a Space
+    // the user isn't on; one already on the active Space, as on a tab switch, is left alone.
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&MiniPlayerWatch::BringToActiveSpace, base::Unretained(this),
+                                  widget->GetWeakPtr(), 0));
+    if (!space_switches_) {
+      space_switches_ = platform::WatchSpaceSwitches(base::BindRepeating(
+          &MiniPlayerWatch::SpaceSwitched, base::Unretained(this), widget->GetWeakPtr()));
+    }
+#else
     if (!visible) {
       return;
     }
+#endif
     LogHandover("mini player shows", widget->GetWindowBoundsInScreen().size().ToString());
     if (ui::Compositor* compositor = widget->GetCompositor()) {
       compositor->RequestSuccessfulPresentationTimeForNextFrame(base::BindOnce(
@@ -134,6 +183,16 @@ class MiniPlayerWatch : public views::WidgetObserver {
       return;
     }
 #if BUILDFLAG(IS_MAC)
+    if (!platform::AppIsActive()) {
+      if (!std::exchange(g_keyboard_back_on_return, true)) {
+        LOG(ERROR) << "browser: mini player took the keyboard with the app away";
+        platform::WhenAppActive(base::BindOnce([] {
+          base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+              FROM_HERE, base::BindOnce(&KeyboardBackOnReturn));
+        }));
+      }
+      return;
+    }
     Window* from = Window::MiniPlayerTookKeyboard();
     g_took_from = from ? from->id() : 0;
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
@@ -143,9 +202,49 @@ class MiniPlayerWatch : public views::WidgetObserver {
 #endif
   }
 
-  void OnWidgetDestroying(views::Widget* widget) override { observation_.Reset(); }
+  void OnWidgetDestroying(views::Widget* widget) override {
+#if BUILDFLAG(IS_MAC)
+    StopFollowingSpaces();
+#endif
+    observation_.Reset();
+  }
 
  private:
+#if BUILDFLAG(IS_MAC)
+  // Ardia waits as long after a Space switch: the switch's own animation takes a moment, and a
+  // window brought back within it flickers.
+  static constexpr base::TimeDelta kAfterSwitch = base::Milliseconds(600);
+
+  void SpaceSwitched(base::WeakPtr<views::Widget> widget) {
+    space_recovery_.Start(FROM_HERE, kAfterSwitch,
+                          base::BindOnce(&MiniPlayerWatch::BringToActiveSpace,
+                                         base::Unretained(this), widget, 1));
+  }
+
+  // Moves a shown player left on another Space to the active one, trying `retries` more times
+  // after a wait if the window server keeps it there.
+  void BringToActiveSpace(base::WeakPtr<views::Widget> widget, int retries) {
+    if (!widget || !widget->IsVisible() || !platform::OnOtherSpace(widget.get())) {
+      return;
+    }
+    widget->MoveToActiveFullscreenSpace();
+    LOG(ERROR) << "browser: mini player brought back to the active Space";
+    if (retries > 0) {
+      space_recovery_.Start(FROM_HERE, kAfterSwitch,
+                            base::BindOnce(&MiniPlayerWatch::BringToActiveSpace,
+                                           base::Unretained(this), widget, retries - 1));
+    }
+  }
+
+  void StopFollowingSpaces() {
+    space_recovery_.Stop();
+    space_switches_.RunAndReset();
+  }
+
+  base::WeakPtr<views::Widget> floated_;
+  base::OneShotTimer space_recovery_;
+  base::ScopedClosureRunner space_switches_;
+#endif
   base::ScopedObservation<views::Widget, views::WidgetObserver> observation_{this};
 };
 

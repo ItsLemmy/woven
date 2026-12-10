@@ -98,8 +98,8 @@ await '^browser: title [0-9]* ready$' || fail "the scrolling page didn't draw"
 check_buttons() {
   buttons=$(sed -n "/^browser: drive $step: /,\$p" "$log" | grep -m1 '^browser: layout buttons' |
     cut -d' ' -f4-)
-  expected="20.0,22.0 43.0,22.0 66.0,22.0"
-  { [ "${2:-}" = hidden ] || windows; } && expected="hidden hidden hidden"
+  # Woven 2.0's rail draws its own window buttons, so the system's stay hidden.
+  expected="hidden hidden hidden"
   [ "$buttons" = "$expected" ] || fail "$1: the window's buttons are at $buttons, not $expected"
 }
 capture() {
@@ -286,7 +286,7 @@ for scheme in light dark; do
   [ "$(grep '^browser: page color ' "$log" | tail -1)" = "browser: page color $hex" ] ||
     fail "with View › Appearance › $item, the core wasn't given #$hex for a page not yet drawn"
   unpainted_seen="$unpainted_seen $scheme $seen,"
-  send key w cmd
+  send menu "Archive Tab"
   expect_tabs "$first" "$first" "after closing the tab of the page that hasn't come"
 done
 send menu "Appearance › Automatic"

@@ -7,6 +7,7 @@ pub struct Caps {
     pub efforts: &'static [&'static str],
     pub effort_defaults: &'static [(&'static str, &'static str)],
     pub images_in: bool,
+    pub context: u32,
 }
 
 impl Caps {
@@ -43,15 +44,7 @@ pub const PROVIDERS: &[Caps] = &[
             ("Sonnet 4.6", "high"),
         ],
         images_in: true,
-    },
-    Caps {
-        id: "codex",
-        maker: "OpenAI",
-        assistant: "Codex",
-        provider: "ChatGPT",
-        efforts: &[],
-        effort_defaults: &[],
-        images_in: true,
+        context: 200_000,
     },
     Caps {
         id: "agy",
@@ -65,6 +58,7 @@ pub const PROVIDERS: &[Caps] = &[
             ("Gemini 4 Hydrogen", "medium"),
         ],
         images_in: false,
+        context: 1_000_000,
     },
 ];
 

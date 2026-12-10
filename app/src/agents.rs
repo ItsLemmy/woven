@@ -1,13 +1,14 @@
 mod access;
+pub mod accounts;
 pub use woven_agents::bridge;
 pub use woven_agents::cli;
 pub use woven_agents::clients;
-pub use woven_agents::codex;
 pub use woven_agents::command;
 pub use woven_agents::fence;
 mod file_calls;
 pub use woven_agents::files;
 pub mod folders;
+pub mod hooks;
 pub use held::HeldPage;
 pub use woven_agents::held;
 mod helpers;
@@ -17,6 +18,7 @@ pub mod kept;
 mod lines;
 pub use woven_agents::model;
 pub use woven_agents::notes;
+pub use woven_agents::offered;
 pub use woven_agents::page;
 pub use woven_agents::picture;
 #[cfg(windows)]
@@ -28,6 +30,7 @@ pub use woven_agents::ready;
 pub use woven_agents::request;
 pub use woven_agents::runner;
 pub use woven_agents::saved_read;
+pub mod saved_logins;
 pub mod scripts;
 pub mod sensitive;
 pub use woven_agents::server;
@@ -38,6 +41,7 @@ pub use woven_agents::tier;
 mod tool;
 pub use woven_agents::tools;
 pub use woven_agents::turns;
+pub mod vaults;
 pub use woven_agents::wall;
 mod your_tabs;
 
@@ -104,6 +108,7 @@ pub enum PageAction {
     TypeAt,
     TypeAtSubmit,
     Drag,
+    SignIn,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -216,6 +221,14 @@ pub trait Browser {
     ) -> Result<(), (Failure, String)>;
     fn read_text(&self, tab: u64, request: u64);
     fn page_log(&self, agent: &str, tab: u64) -> (String, bool);
+    fn page_tools(&self, agent: &str, tab: u64) -> Option<String>;
+    fn use_page_tool(
+        &self,
+        agent: &str,
+        tab: u64,
+        name: &str,
+        input: &str,
+    ) -> Option<PageToolAnswer>;
     fn disconnected(&self, agent: &str, cx: &mut App);
     fn open_tab(&self, agent: &str, profile: u64, url: &str, cx: &mut App) -> u64;
     fn navigate(&self, agent: &str, tab: u64, url: &str, cx: &mut App) -> bool;
@@ -272,6 +285,14 @@ pub trait Browser {
 }
 
 type ReadDone = Box<dyn FnOnce(saved_read::Answer, &mut Context<Agents>)>;
+
+pub type PageToolAnswer = futures::channel::oneshot::Receiver<Option<String>>;
+
+pub type PageToolAnswering = futures::channel::oneshot::Sender<Option<String>>;
+
+pub fn page_tool_answer() -> (PageToolAnswering, PageToolAnswer) {
+    futures::channel::oneshot::channel()
+}
 
 struct Act {
     agent: String,
@@ -577,6 +598,8 @@ pub struct Agents {
     script_event: u64,
     profiles: profiles::Profiles,
     own_downloads: HashMap<u64, (String, u64)>,
+    hooks: hooks::Hooks,
+    saved_logins: saved_logins::SavedLogins,
 }
 
 #[derive(Default)]
@@ -883,10 +906,13 @@ impl Agents {
             script_event: 0,
             profiles: Default::default(),
             own_downloads: HashMap::new(),
+            hooks: hooks::Hooks::default(),
+            saved_logins: Default::default(),
         }
     }
 
     pub fn load(&mut self, saved: &str, cx: &mut Context<Self>) {
+        self.load_accounts(cx);
         #[cfg(unix)]
         if self.tasks.dir.is_some() {
             let uploads = self.tasks_dir().join("Uploads");
@@ -1016,6 +1042,7 @@ impl Agents {
         self.sound = tasks.get("sound").and_then(Value::as_bool) == Some(true);
         let never = files::Never::here(Some(self.tasks_dir()));
         self.folders = folders::Folders::read(saved.get("folders"), &never);
+        self.hooks.read(saved.get("hooks"));
         let agents_on = saved.get("on").and_then(Value::as_bool).unwrap_or(false);
         let threads = saved.get("threads").and_then(Value::as_bool);
         let others = saved.get("other_apps").and_then(Value::as_bool);
@@ -1029,6 +1056,13 @@ impl Agents {
         self.switches
             .your_tabs
             .store(your_tabs != Some(false), SeqCst);
+        let page_tools = saved.get("page_tools").and_then(Value::as_bool);
+        self.switches
+            .page_tools
+            .store(page_tools != Some(false), SeqCst);
+        let saved_logins =
+            saved_logins::SavedLogins::read(saved.get("saved_logins"), saved.get("sign_in_vaults"));
+        self.saved_logins = saved_logins.keeping(&self.saved_logins);
         self.scripts = saved
             .get("scripts")
             .and_then(Value::as_bool)
@@ -1152,6 +1186,23 @@ impl Agents {
         }
         self.save();
         cx.notify();
+    }
+
+    pub fn page_tools(&self) -> bool {
+        self.switches.page_tools.load(SeqCst)
+    }
+
+    pub fn set_page_tools(&mut self, on: bool, cx: &mut Context<Self>) {
+        if on == self.page_tools() {
+            return;
+        }
+        self.switches.page_tools.store(on, SeqCst);
+        self.save();
+        cx.notify();
+    }
+
+    pub fn shown(&self) -> tools::Shown {
+        self.switches.shown()
     }
 
     pub fn other_apps(&self) -> bool {
@@ -1804,8 +1855,7 @@ impl Agents {
                 .send(ToolResult::error("This agent isn't connected."));
             return;
         }
-        let your_tabs = self.your_tabs();
-        if !tools::has(&call.agent, &call.tool, your_tabs) {
+        if !tools::has(&call.agent, &call.tool, self.shown()) {
             let none = format!("There's no tool {}.", call.tool);
             _ = call.reply.send(ToolResult::error(none));
             if let Some(thread) = strand_parent(&call.agent).map(str::to_string) {
@@ -2755,6 +2805,7 @@ impl Agents {
         self.unkept.closed(tab);
         self.loading_late.remove(&tab);
         self.sign_in_tab_closed(tab, cx);
+        self.account_sign_in_tab_closed(tab);
         self.dialogs.remove(&tab);
         self.signed_in.remove(&tab);
         self.cleared.remove(&tab);
@@ -2858,6 +2909,9 @@ impl Agents {
             .map_or((String::new(), 0, 0), |held| {
                 (held.agent.clone(), held.connection, held.call)
             });
+        if event == held::Event::HandOff {
+            self.hook(hooks::HookEvent::TabHanded, &agent, (connection, call), cx);
+        }
         self.held_lines(tab, event, life);
         let mut told = None;
         if actions.has(A::ANSWER) || actions.has(A::DROP) {
@@ -3466,6 +3520,9 @@ impl Agents {
         if act.action == "request" {
             return self.send(act, false, cx);
         }
+        if act.action == offered::USE {
+            return self.use_offered(act, cx);
+        }
         let mut opened_tab = 0;
         if act.action == "open_tab" {
             match self.open_chosen(&act, cx) {
@@ -3855,6 +3912,9 @@ impl Agents {
     ) {
         if let Some(act) = self.in_flight.describing.remove(&request) {
             return self.file_field_described(act, text, error, cx);
+        }
+        if let Some(signing) = self.signing_in(request) {
+            return self.signed_in(signing, error, cx);
         }
         if let Some(pointing) = self.in_flight.pointing.remove(&request) {
             return self.pointed(pointing, text, error, cx);
@@ -4828,6 +4888,7 @@ impl Agents {
             "threads": self.threads(),
             "other_apps": self.other_apps(),
             "your_tabs": self.your_tabs(),
+            "page_tools": self.page_tools(),
             "agents": agents,
             "grants": grants,
             "fenced": self.legacy_fenced,
@@ -4839,6 +4900,9 @@ impl Agents {
             "notes": !self.notes_off,
             "profiles_off": self.profiles.saved(),
             "folders": self.folders.saved(),
+            "hooks": self.hooks.saved(),
+            "saved_logins": self.saved_logins.saved(),
+            "sign_in_vaults": self.saved_logins.vaults_saved(),
         });
         if let Err(error) = clients::write_private(path, saved.to_string().as_bytes()) {
             log!("couldn't save the agents' settings: {error}");
@@ -4887,6 +4951,7 @@ pub enum Failure {
     NoOption,
     NotSecure,
     WentOnNotSecure,
+    NoSavedLogin,
 }
 
 impl Failure {
@@ -5234,9 +5299,11 @@ impl Waits {
 }
 const UNSAVED: &str = "Its page may have unsaved changes, which closing it loses.";
 const FENCED: &str = "fenced";
-const FENCE_ASKS: [&str; 15] = [
+const FENCE_ASKS: [&str; 17] = [
     "read_page",
     "page_log",
+    offered::LIST,
+    offered::USE,
     "snapshot",
     "screenshot",
     "click",

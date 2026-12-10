@@ -36,4 +36,8 @@ bool InPageEdgeStrip(double x, double width, double strip, EdgeSides sides) {
   return (Left(sides) && x < strip) || (Right(sides) && x >= width - strip);
 }
 
+bool InPageTopEdgeStrip(double y, double strip, bool resizable) {
+  return resizable && y >= 0 && y < strip;
+}
+
 }

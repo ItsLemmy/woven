@@ -81,7 +81,7 @@ pub(super) fn profile(name: &str) -> PathBuf {
 }
 
 #[cfg(unix)]
-fn fake_program(name: &str) -> PathBuf {
+pub(super) fn fake_program(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("switched-cli-{}-{name}", std::process::id()));
     _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -125,13 +125,24 @@ pub(super) fn files_holding(dir: &Path, text: &str) -> Vec<PathBuf> {
     found
 }
 
-fn pick(agents: &Entity<Agents>, agent: &str, on: &str, model: &str, cx: &mut TestAppContext) {
+pub(super) fn pick(
+    agents: &Entity<Agents>,
+    agent: &str,
+    on: &str,
+    model: &str,
+    cx: &mut TestAppContext,
+) {
     agents.update(cx, |agents, cx| {
         agents.task_action(agent, TaskAction::PickModel(on.into(), model.into()), cx)
     });
 }
 
-fn says_switched(agents: &Entity<Agents>, agent: &str, model: &str, cx: &mut TestAppContext) {
+pub(super) fn says_switched(
+    agents: &Entity<Agents>,
+    agent: &str,
+    model: &str,
+    cx: &mut TestAppContext,
+) {
     let lines = agents.read_with(cx, |agents, cx| {
         agents.conversation(agent, cx).unwrap().lines
     });
@@ -314,6 +325,126 @@ fn a_held_pages_words_never_go_through_a_switch_into_any_file(cx: &mut TestAppCo
     _ = std::fs::remove_dir_all(&profile);
 }
 
+#[cfg(unix)]
+#[gpui::test]
+fn a_switch_back_to_a_model_carries_its_own_calls_and_only_the_turns_it_missed(
+    cx: &mut TestAppContext,
+) {
+    let stand = stand(vec![
+        listing("first", "First"),
+        events(&[
+            json!({ "use": { "id": "u1", "tool": "list_tabs", "with": {} } }),
+            json!({ "done": "calls" }),
+        ]),
+        events(&[json!({ "say": "Two tabs." }), json!({ "done": "stop" })]),
+        events(&[json!({ "say": "Done." }), json!({ "done": "stop" })]),
+    ]);
+    let (_, agents) = browser_with(None, vec![account(&stand, "first-key", "First Maker")], cx);
+    let program = fake_program("back");
+    agents.update(cx, |agents, _| {
+        let found = Found {
+            ready: Ready::SignedIn,
+            program: Some(program.clone()),
+            ..Default::default()
+        };
+        agents.tasks.found.insert(Cli::Claude, found);
+    });
+    let road = agents.read_with(cx, |agents, _| agents.loop_road("first-key", None));
+    let agent = agents
+        .update(cx, |agents, cx| {
+            agents.start_task(road?, "What's open?", None, 1, Tier::default(), cx)
+        })
+        .expect("started");
+    done(&agents, &agent, cx);
+
+    pick(&agents, &agent, Cli::Claude.id(), "", cx);
+    agents.update(cx, |agents, cx| agents.reply(&agent, "Close one.", cx));
+    let sent = program.with_extension("in");
+    until(cx, |_| {
+        std::fs::read_to_string(&sent).is_ok_and(|sent| sent.contains("Close one."))
+    });
+    agents.update(cx, |agents, cx| {
+        let run = agents.run_of(&agent);
+        for out in [
+            runner::Out::Said("Closed the second.".into()),
+            runner::Out::Ended(None),
+        ] {
+            let agent = agent.clone();
+            agents.task_said(runner::Event { agent, run, out }, cx);
+        }
+    });
+
+    pick(&agents, &agent, "first-key", "", cx);
+    agents.update(cx, |agents, cx| agents.reply(&agent, "Thanks.", cx));
+    done(&agents, &agent, cx);
+    let seen = stand.seen.lock().unwrap();
+    assert_eq!(seen.len(), 4, "a listing and three turns");
+    let log = serde_json::from_str::<Value>(&seen[3].body).unwrap()["log"].to_string();
+    assert_eq!(log.matches("What's open?").count(), 1, "{log}");
+    assert_eq!(log.matches("Two tabs.").count(), 1, "{log}");
+    assert!(log.contains("u1") && log.contains("list_tabs"), "{log}");
+    for said in ["Close one.", "Closed the second.", "Thanks."] {
+        assert!(log.contains(said), "{said}: {log}");
+    }
+    agents.update(cx, |agents, cx| {
+        agents.task_action(&agent, TaskAction::Stop, cx);
+    });
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn a_switch_off_a_program_removes_its_session_and_keeps_the_thread(cx: &mut TestAppContext) {
+    let stand = stand(vec![
+        listing("other", "Other"),
+        events(&[json!({ "say": "Booked." }), json!({ "done": "stop" })]),
+    ]);
+    let profile = profile("gone");
+    let accounts = vec![account(&stand, "other-key", "Other Maker")];
+    let (_, agents) = browser_with(Some(&profile), accounts, cx);
+    let program = fake_program("gone");
+    agents.update(cx, |agents, _| {
+        let found = Found {
+            ready: Ready::SignedIn,
+            program: Some(program.clone()),
+            ..Default::default()
+        };
+        agents.tasks.found.insert(Cli::Claude, found);
+    });
+    let agent = agents
+        .update(cx, |agents, cx| {
+            agents.start_task(Cli::Claude, "Book the table", None, 1, Tier::default(), cx)
+        })
+        .expect("started");
+    let (root, old, card) = agents.read_with(cx, |agents, _| {
+        let record = agents.tasks.kept.of(&agent).expect("kept");
+        let root = agents.kept_root().unwrap();
+        (root, record.id.clone(), record.card.clone())
+    });
+    let session = crate::agents::kept::folder(&root, &old);
+    std::fs::create_dir_all(&session).unwrap();
+    agents.update(cx, |agents, cx| {
+        let run = agents.run_of(&agent);
+        for out in [
+            runner::Out::Said("The table at eight is free.".into()),
+            runner::Out::Ended(None),
+        ] {
+            let agent = agent.clone();
+            agents.task_said(runner::Event { agent, run, out }, cx);
+        }
+    });
+    pick(&agents, &agent, "other-key", "", cx);
+    agents.update(cx, |agents, cx| agents.reply(&agent, "Book it.", cx));
+    done(&agents, &agent, cx);
+    until(cx, |_| !session.exists());
+    agents.read_with(cx, |agents, _| {
+        let record = agents.tasks.kept.of(&agent).expect("still kept");
+        assert_ne!(record.id, old);
+        assert_eq!(record.card, card);
+        assert!(matches!(record.road, Road::Loop { .. }));
+    });
+    _ = std::fs::remove_dir_all(&profile);
+}
+
 #[gpui::test]
 fn the_threads_chip_offers_the_users_other_ready_assistants_by_their_own_names(
     cx: &mut TestAppContext,
@@ -334,7 +465,7 @@ fn the_threads_chip_offers_the_users_other_ready_assistants_by_their_own_names(
             ready: Ready::SignedOut,
             ..Default::default()
         };
-        agents.tasks.found.insert(Cli::Codex, out);
+        agents.tasks.found.insert(Cli::Agy, out);
     });
     let road = agents.read_with(cx, |agents, _| agents.loop_road("q-key", None));
     let agent = agents
@@ -372,8 +503,8 @@ fn the_threads_chip_offers_the_users_other_ready_assistants_by_their_own_names(
             assert!(!title.contains(caps.maker), "{title}");
         }
     }
-    let codex = Cli::Codex.account_name();
-    assert!(!titles.iter().any(|title| title == codex), "{titles:?}");
+    let agy = Cli::Agy.account_name();
+    assert!(!titles.iter().any(|title| title == agy), "{titles:?}");
     let chip = agents.read_with(cx, |agents, cx| {
         agents.conversation(&agent, cx).unwrap().model
     });

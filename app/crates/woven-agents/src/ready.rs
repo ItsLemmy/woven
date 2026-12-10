@@ -49,7 +49,6 @@ pub struct Found {
     pub program: Option<PathBuf>,
     pub path: Option<String>,
     pub models: Option<Models>,
-    pub plan: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -89,7 +88,6 @@ impl Found {
                 .map(PathBuf::from),
             path: saved.get("path").and_then(Value::as_str).map(String::from),
             models: Models::from_saved(saved),
-            plan: None,
         }
     }
 }
@@ -132,7 +130,7 @@ pub fn look(cli: Cli) -> Found {
             ..Default::default()
         };
     };
-    let (ready, plan, models) = match cli {
+    let (ready, models) = match cli {
         Cli::Claude => {
             let kept = super::sign_in::box_file(Cli::Claude);
             match claude_status(
@@ -143,12 +141,11 @@ pub fn look(cli: Cli) -> Found {
             ) {
                 Err(error) => {
                     log!("browser: {} couldn't run: {error}", cli.id());
-                    (Ready::NotFound, None, None)
+                    (Ready::NotFound, None)
                 }
-                Ok(ready) => (ready, None, None),
+                Ok(ready) => (ready, None),
             }
         }
-        Cli::Codex => codex_look(&program, path.as_deref()),
         Cli::Agy => agy_look(&program, path.as_deref()),
     };
     log!(
@@ -164,7 +161,7 @@ pub fn look(cli: Cli) -> Found {
                 None
             }
         },
-        (Cli::Codex | Cli::Agy, _) => models,
+        (Cli::Agy, _) => models,
         _ => None,
     };
     if let Some(models) = &models {
@@ -179,7 +176,6 @@ pub fn look(cli: Cli) -> Found {
         program: Some(program),
         path,
         models,
-        plan,
     }
 }
 
@@ -397,90 +393,7 @@ fn lines_of(output: impl std::io::Read + Send + 'static) -> mpsc::Receiver<Strin
     lines
 }
 
-fn codex_look(program: &Path, path: Option<&str>) -> (Ready, Option<String>, Option<Models>) {
-    let mut version = command(program);
-    version.arg("--version");
-    if let Some(path) = path {
-        version.env("PATH", path);
-    }
-    match version.stdin(Stdio::null()).stderr(Stdio::null()).output() {
-        Err(error) => {
-            log!("browser: codex couldn't run: {error}");
-            return (Ready::NotFound, None, None);
-        }
-        Ok(output) if !super::codex::fits_version(&String::from_utf8_lossy(&output.stdout)) => {
-            return (Ready::NeedsUpdate, None, None);
-        }
-        Ok(_) => {}
-    }
-    let Ok(home) = super::codex::made_home() else {
-        log!("browser: codex's home couldn't be made");
-        return (Ready::SignedOut, None, None);
-    };
-    let mut command = command(program);
-    command
-        .arg("app-server")
-        .env(super::codex::HOME_VAR, home)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    if let Some(path) = path {
-        command.env("PATH", path);
-    }
-    let mut child = match command.spawn() {
-        Ok(child) => child,
-        Err(error) => {
-            log!("browser: codex couldn't run: {error}");
-            return (Ready::NotFound, None, None);
-        }
-    };
-    let mut stdin = child.stdin.take().expect("piped");
-    let lines = lines_of(child.stdout.take().expect("piped"));
-    let mut say = |message: Value| writeln!(stdin, "{message}").ok();
-    let deadline = Instant::now() + LIST_WAIT;
-    let (mut ready, mut plan) = (Ready::SignedOut, None);
-    let models = (|| {
-        say(serde_json::json!({
-            "id": 1,
-            "method": "initialize",
-            "params": {
-                "clientInfo": { "name": env!("APP_NAME").to_lowercase(), "title": env!("APP_NAME"), "version": env!("CARGO_PKG_VERSION") },
-                "capabilities": { "experimentalApi": true },
-            },
-        }))?;
-        loop {
-            let line = lines
-                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                .ok()?;
-            let Ok(message) = serde_json::from_str::<Value>(&line) else {
-                continue;
-            };
-            match message.get("id").and_then(Value::as_u64) {
-                Some(1) => {
-                    say(serde_json::json!({ "method": "initialized" }))?;
-                    say(serde_json::json!({ "id": 2, "method": "account/read", "params": {} }))?;
-                }
-                Some(2) => {
-                    (ready, plan) = codex_account(&message);
-                    if ready != Ready::SignedIn {
-                        return None;
-                    }
-                    say(
-                        serde_json::json!({ "id": 3, "method": "model/list", "params": { "limit": 100 } }),
-                    )?;
-                }
-                Some(3) => return Some(codex_listed(&message)),
-                _ => {}
-            }
-        }
-    })();
-    drop(stdin);
-    _ = child.kill();
-    _ = child.wait();
-    (ready, plan, models)
-}
-
-fn agy_look(program: &Path, path: Option<&str>) -> (Ready, Option<String>, Option<Models>) {
+fn agy_look(program: &Path, path: Option<&str>) -> (Ready, Option<Models>) {
     let mut models = command(program);
     models.arg("models");
     if let Some(path) = path {
@@ -495,7 +408,7 @@ fn agy_look(program: &Path, path: Option<&str>) -> (Ready, Option<String>, Optio
         Ok(child) => child,
         Err(error) => {
             log!("browser: agy couldn't run: {error}");
-            return (Ready::NotFound, None, None);
+            return (Ready::NotFound, None);
         }
     };
     let lines = lines_of(child.stdout.take().expect("piped"));
@@ -517,11 +430,10 @@ fn agy_look(program: &Path, path: Option<&str>) -> (Ready, Option<String>, Optio
             let models = agy_listed(&said);
             (
                 Ready::SignedIn,
-                None,
                 (!models.listed.is_empty()).then_some(models),
             )
         }
-        _ => (Ready::SignedOut, None, None),
+        _ => (Ready::SignedOut, None),
     }
 }
 
@@ -555,62 +467,6 @@ pub fn agy_listed(said: &str) -> Models {
 }
 
 const AGY_DEFAULT: &str = "gemini-4-neon";
-
-pub fn codex_account(answer: &Value) -> (Ready, Option<String>) {
-    let Some(result) = answer.get("result") else {
-        return (Ready::SignedOut, None);
-    };
-    let account = result.get("account").filter(|account| account.is_object());
-    let needs = (result.get("requiresOpenaiAuth").and_then(Value::as_bool)).unwrap_or(true);
-    let ready = match account.is_some() || !needs {
-        true => Ready::SignedIn,
-        false => Ready::SignedOut,
-    };
-    let plan = (account.and_then(|account| account.get("planType")))
-        .and_then(Value::as_str)
-        .and_then(plan_name);
-    (ready, plan)
-}
-
-pub fn plan_name(plan: &str) -> Option<String> {
-    let name = match plan.to_ascii_lowercase().as_str() {
-        "free" => "Free",
-        "go" => "Go",
-        "plus" => "Plus",
-        "pro" => "Pro",
-        "max" => "Max",
-        "team" => "Team",
-        "business" => "Business",
-        "enterprise" => "Enterprise",
-        "edu" => "Edu",
-        _ => return None,
-    };
-    Some(name.to_string())
-}
-
-pub fn codex_listed(answer: &Value) -> Models {
-    let listed = answer.pointer("/result/data").and_then(Value::as_array);
-    let named = |model: &Value| {
-        let id = model.get("id").or_else(|| model.get("model"))?.as_str()?;
-        let name = model
-            .get("displayName")
-            .and_then(Value::as_str)
-            .unwrap_or(id);
-        Some((id.to_string(), name.to_string()))
-    };
-    let default = (listed.into_iter().flatten())
-        .find(|model| model.get("isDefault").and_then(Value::as_bool) == Some(true))
-        .and_then(named);
-    let hidden = |model: &&Value| model.get("hidden").and_then(Value::as_bool) == Some(true);
-    let (more, shown): (Vec<&Value>, Vec<&Value>) =
-        (listed.into_iter().flatten()).partition(hidden);
-    Models {
-        listed: shown.into_iter().filter_map(named).collect(),
-        default_id: default.as_ref().map(|(id, _)| id.clone()),
-        default: default.map(|(_, name)| name),
-        more: more.into_iter().filter_map(named).collect(),
-    }
-}
 
 pub fn claude_status(
     program: &Path,

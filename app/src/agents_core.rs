@@ -144,6 +144,20 @@ impl Browser for Core {
         bc_safe::agent_page_log(agent, tab)
     }
 
+    fn page_tools(&self, agent: &str, tab: u64) -> Option<String> {
+        crate::bc_api::page_tools(agent, tab)
+    }
+
+    fn use_page_tool(
+        &self,
+        agent: &str,
+        tab: u64,
+        name: &str,
+        input: &str,
+    ) -> Option<browser::agents::PageToolAnswer> {
+        crate::bc_api::use_page_tool(agent, tab, name, input)
+    }
+
     fn disconnected(&self, agent: &str, _: &mut App) {
         if !agent.contains('\0') {
             call(|| bc_safe::agent_disconnected(agent));
@@ -213,6 +227,7 @@ impl Browser for Core {
             PageAction::TypeAt => bc::BC_AGENT_PAGE_TYPE_AT,
             PageAction::TypeAtSubmit => bc::BC_AGENT_PAGE_TYPE_AT_SUBMIT,
             PageAction::Drag => bc::BC_AGENT_PAGE_DRAG,
+            PageAction::SignIn => bc::BC_AGENT_PAGE_SIGN_IN,
         };
         bc_safe::agent_page(agent, tab, request, action as i32, element, text);
     }
@@ -744,6 +759,7 @@ pub(crate) fn failure_of(code: std::ffi::c_int) -> Failure {
         bc::bc_agent_failure_BC_AGENT_FAILURE_NO_OPTION => Failure::NoOption,
         bc::bc_agent_failure_BC_AGENT_FAILURE_NOT_SECURE => Failure::NotSecure,
         bc::bc_agent_failure_BC_AGENT_FAILURE_WENT_ON_NOT_SECURE => Failure::WentOnNotSecure,
+        bc::bc_agent_failure_BC_AGENT_FAILURE_NO_SAVED_LOGIN => Failure::NoSavedLogin,
         _ => Failure::Other,
     }
 }

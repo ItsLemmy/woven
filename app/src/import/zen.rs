@@ -33,11 +33,10 @@ pub fn files(source: &Source) -> Vec<PathBuf> {
 
 pub fn read(source: &Source) -> Result<Option<Found>, ReadError> {
     let mut found = Found::default();
-    let (mut sessions, mut before_1_18) = (false, false);
+    let mut sessions = false;
     for profile in &source.profiles {
         let path = profile.path.join(SESSIONS);
         if !path.is_file() {
-            before_1_18 |= profile.path.join("places.sqlite").is_file();
             continue;
         }
         sessions = true;
@@ -55,13 +54,18 @@ pub fn read(source: &Source) -> Result<Option<Found>, ReadError> {
             .unwrap_or_default();
         parse(&root, &containers, profile, &mut found);
     }
-    if before_1_18 {
-        found.note = Some(Note {
+    Ok(sessions.then_some(found))
+}
+
+pub fn note(source: &Source) -> Option<Note> {
+    (source.profiles.iter())
+        .any(|profile| {
+            !profile.path.join(SESSIONS).is_file() && profile.path.join("places.sqlite").is_file()
+        })
+        .then_some(Note {
             said: BEFORE_1_18,
             action: None,
-        });
-    }
-    Ok((sessions || before_1_18).then_some(found))
+        })
 }
 
 fn open(path: &Path) -> Result<Value, ReadError> {

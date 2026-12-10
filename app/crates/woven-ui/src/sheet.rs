@@ -198,6 +198,7 @@ pub enum MenuItem {
     CopyUrl,
     Rename,
     Close,
+    CloseSplit,
 }
 
 pub fn menu_items(snapshot: &Snapshot, tab: u64) -> Vec<Option<MenuItem>> {
@@ -216,6 +217,7 @@ pub fn menu_items(snapshot: &Snapshot, tab: u64) -> Vec<Option<MenuItem>> {
         Some(Some(MenuItem::Rename)),
         Some(None),
         Some(Some(MenuItem::Close)),
+        snapshot.split_of(tab).map(|_| Some(MenuItem::CloseSplit)),
     ]
     .into_iter()
     .flatten()
@@ -239,6 +241,7 @@ pub fn menu_label(
         MenuItem::CopyUrl => ("Copy URL", Some("⇧⌘C")),
         MenuItem::Rename => ("Rename…", None),
         MenuItem::Close => ("Close Tab", Some("⌘W")),
+        MenuItem::CloseSplit => ("Close Split View", None),
     }
 }
 
@@ -252,6 +255,7 @@ pub fn menu_action(item: MenuItem, tab: u64) -> Option<SheetAction> {
         MenuItem::CopyUrl => Some(SheetAction::CopyUrl(tab)),
         MenuItem::Rename => Some(SheetAction::RenameTab(tab)),
         MenuItem::Close => Some(SheetAction::CloseTab(tab)),
+        MenuItem::CloseSplit => Some(SheetAction::CloseSplit(tab)),
     }
 }
 
@@ -2302,6 +2306,31 @@ mod tests {
         assert_eq!(grid, [1, 2, 3, 4, 5]);
         let ids: Vec<u64> = listed(&snapshot).map(|tab| tab.id).collect();
         assert_eq!(ids, [6, 7], "the fifth Favorite is not listed as a pin");
+    }
+
+    #[test]
+    fn the_tab_menu_closes_a_whole_split_only_for_a_row_in_one() {
+        let snapshot = Snapshot {
+            tabs: (1..=3)
+                .map(|id| tab(id, "https://a.example", false))
+                .collect(),
+            selected: 1,
+            space_id: 1,
+            spaces: vec![SpaceSummary::named(1, "Home")],
+            splits: vec![vec![2, 3]],
+            ..Default::default()
+        };
+        let has = |tab: u64| menu_items(&snapshot, tab).contains(&Some(MenuItem::CloseSplit));
+        assert!(!has(1));
+        assert!(has(2) && has(3));
+        assert_eq!(
+            menu_action(MenuItem::CloseSplit, 3),
+            Some(SheetAction::CloseSplit(3))
+        );
+        assert_eq!(
+            menu_label(MenuItem::CloseSplit, false, false).0,
+            "Close Split View"
+        );
     }
 
     #[test]

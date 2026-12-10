@@ -112,10 +112,16 @@ impl Placement {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FieldCommand {
+    SendToT3Code,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Suggestion {
     pub title: Arc<str>,
     pub url: Arc<str>,
+    pub command: Option<FieldCommand>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -322,6 +328,7 @@ pub enum FieldAction {
     Dismiss,
     OpenPinned(u64),
     ConnectProvider,
+    Command(FieldCommand),
 }
 
 pub trait FieldHost {
@@ -868,6 +875,10 @@ impl OneField {
             && self.anchor() == FieldAnchor::Top
             && let Some(suggestion) = self.picked.and_then(|at| self.suggestions.get(at))
         {
+            if let Some(command) = suggestion.command {
+                self.host.field(FieldAction::Command(command), cx);
+                return;
+            }
             let url = suggestion.url.to_string();
             self.host
                 .field(FieldAction::Submit(Submit::Search(url)), cx);
@@ -1157,7 +1168,10 @@ impl OneField {
                                         .min_w_0()
                                         .truncate()
                                         .text_color(rgba(theme.ink3))
-                                        .child(SharedString::from(format!("· {}", suggestion.url))),
+                                        .child(SharedString::from(match suggestion.command {
+                                            Some(_) => suggestion.url.to_string(),
+                                            None => format!("· {}", suggestion.url),
+                                        })),
                                 ),
                         )
                         .when(on, |row| {
@@ -1577,6 +1591,7 @@ mod tests {
         let suggestions = vec![Suggestion {
             title: "woven".into(),
             url: "https://github.com/tielemans-dev/woven".into(),
+            ..Default::default()
         }];
         field.update(cx, |field, cx| field.set_suggestions(suggestions, cx));
         assert!(drawn("woven", &field, cx));
@@ -1609,10 +1624,12 @@ mod tests {
                     Suggestion {
                         title: "First".into(),
                         url: "https://first.example".into(),
+                        ..Default::default()
                     },
                     Suggestion {
                         title: "Second".into(),
                         url: "https://second.example".into(),
+                        ..Default::default()
                     },
                 ],
                 cx,
@@ -1624,6 +1641,33 @@ mod tests {
             [FieldAction::Submit(Submit::Search(
                 "https://second.example".into()
             ))]
+        );
+    }
+
+    #[gpui::test]
+    fn enter_on_a_picked_command_runs_it_instead_of_searching(cx: &mut TestAppContext) {
+        let (field, host, cx) = open(Placement::Address, cx);
+        field.update(cx, |field, cx| {
+            field.set_suggestions(
+                vec![
+                    Suggestion {
+                        title: "Send to T3 Code".into(),
+                        url: "This page and your selection".into(),
+                        command: Some(FieldCommand::SendToT3Code),
+                    },
+                    Suggestion {
+                        title: "Other".into(),
+                        url: "https://other.example".into(),
+                        ..Default::default()
+                    },
+                ],
+                cx,
+            );
+        });
+        cx.simulate_keystrokes("down enter");
+        assert_eq!(
+            *host.actions.borrow(),
+            [FieldAction::Command(FieldCommand::SendToT3Code)]
         );
     }
 
@@ -1683,10 +1727,12 @@ mod tests {
                     Suggestion {
                         title: "First".into(),
                         url: "https://first.example".into(),
+                        ..Default::default()
                     },
                     Suggestion {
                         title: "Second".into(),
                         url: "https://second.example".into(),
+                        ..Default::default()
                     },
                 ],
                 cx,

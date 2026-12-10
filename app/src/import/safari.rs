@@ -12,6 +12,26 @@ const FROM_2001: f64 = 978_307_200.;
 const BAR: &str = "BookmarksBar";
 const MENU: &str = "BookmarksMenu";
 const READING_LIST: &str = "com.apple.ReadingList";
+const MARKUP_DEEPEST: usize = 256;
+
+fn nests_too_deep(file: &[u8]) -> bool {
+    let mut depth = 0usize;
+    let mut at = 0;
+    while let Some(found) = file[at..].iter().position(|byte| *byte == b'<') {
+        at += found;
+        let tag = &file[at..];
+        if tag.starts_with(b"<dict>") || tag.starts_with(b"<array>") {
+            depth += 1;
+            if depth > MARKUP_DEEPEST {
+                return true;
+            }
+        } else if tag.starts_with(b"</dict>") || tag.starts_with(b"</array>") {
+            depth = depth.saturating_sub(1);
+        }
+        at += 1;
+    }
+    false
+}
 
 pub fn read(path: &Path, picked: &[Kind], since: SystemTime) -> Result<Read, ReadError> {
     let wants = |kind| picked.contains(&kind);
@@ -30,6 +50,9 @@ pub fn read(path: &Path, picked: &[Kind], since: SystemTime) -> Result<Read, Rea
 }
 
 pub fn bookmarks(file: &[u8], bookmarks: bool, reading_list: bool) -> Result<Vec<Node>, String> {
+    if nests_too_deep(file) {
+        return Err("the bookmarks are nested too deeply".into());
+    }
     let root = Value::from_reader(std::io::Cursor::new(file)).map_err(|error| error.to_string())?;
     let root = root.as_dictionary().ok_or("no bookmarks in the file")?;
     let mut bar = None;

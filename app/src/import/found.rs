@@ -184,10 +184,11 @@ pub fn quiet(url: &str) -> bool {
 }
 
 pub fn opens_here(url: &str) -> bool {
-    url.split_once(':').is_some_and(|(scheme, _)| {
-        matches!(
-            scheme.to_ascii_lowercase().as_str(),
-            "http" | "https" | "file"
-        )
-    })
+    !url.chars().any(char::is_control)
+        && url.split_once(':').is_some_and(|(scheme, _)| {
+            matches!(
+                scheme.to_ascii_lowercase().as_str(),
+                "http" | "https" | "file"
+            )
+        })
 }

@@ -37,6 +37,15 @@ void ForgetAppOpen(bc_id profile, const char* origin, const char* scheme);
 size_t ZoomedSites(bc_id profile, char* out, size_t capacity);
 void ResetZoom(bc_id profile, const char* host);
 int TabZoomPercent(bc_id tab);
+size_t AgentPageTools(const char* agent, bc_id tab, char* out, size_t capacity);
+bool AgentUsePageTool(const char* agent,
+                      bc_id tab,
+                      const char* name,
+                      const char* input,
+                      void (*done)(void* context, const char* answer),
+                      void* context);
+bool RestorePinnedUrls();
+void SetRestorePinnedUrls(bool restore);
 
 void ClosePictureInPicture(content::WebContents* contents);
 gfx::Rect ToRect(bc_rect rect);

@@ -96,6 +96,33 @@ impl AppHost for Glue {
         crate::bc_api::reset_zoom(profile, host);
         crate::woven2::rezoom(cx);
     }
+
+    fn cookie_notices_hidden(&self) -> Option<bool> {
+        crate::bc_api::hide_cookie_notices()
+    }
+
+    fn set_cookie_notices_hidden(&self, on: bool) {
+        crate::bc_api::set_hide_cookie_notices(on);
+    }
+
+    fn ad_filters(&self) -> Vec<woven_ui::settings::ListedSite> {
+        match bc_safe::ad_block_filters_locked() {
+            true => Vec::new(),
+            false => woven2_settings::plain_sites(&bc_safe::ad_block_filters()),
+        }
+    }
+
+    fn remove_ad_filter(&self, line: &str) {
+        browser::ad_block::picked::remove(line);
+    }
+
+    fn restore_pinned_urls(&self) -> Option<bool> {
+        crate::bc_api::restore_pinned_urls_on()
+    }
+
+    fn set_restore_pinned_urls(&self, on: bool) {
+        crate::bc_api::set_restore_pinned_urls_on(on);
+    }
 }
 
 pub fn open(room: Option<SettingsRoom>, cx: &mut App) {

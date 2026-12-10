@@ -46,13 +46,13 @@ fn claude_runs_anthropics_installer_as_published() {
 }
 
 #[test]
-fn codex_has_no_install_yet() {
-    assert!(steps(Cli::Codex, Path::new("/made/up")).is_none());
-    assert!(!Cli::Codex.installs());
+fn antigravity_has_no_install_yet() {
+    assert!(steps(Cli::Agy, Path::new("/made/up")).is_none());
+    assert!(!Cli::Agy.installs());
     assert!(Cli::Claude.installs());
     let (ended, _) = unbounded();
     assert_eq!(
-        start(Cli::Codex, ended).err().map(|error| error.kind()),
+        start(Cli::Agy, ended).err().map(|error| error.kind()),
         Some(std::io::ErrorKind::Unsupported)
     );
 }

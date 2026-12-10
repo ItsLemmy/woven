@@ -36,7 +36,7 @@ pub enum Runs {
 
 pub fn runs(cli: Cli, available: Result<(), Unavailable>) -> Runs {
     match (cli, available) {
-        (Cli::Codex | Cli::Agy, _) => Runs::Unboxed,
+        (Cli::Agy, _) => Runs::Unboxed,
         (Cli::Claude, Ok(())) => Runs::Boxed,
         (Cli::Claude, Err(Unavailable::NoSandbox)) => Runs::Unboxed,
         (Cli::Claude, Err(Unavailable::NotBuilt)) => Runs::Not,
@@ -119,7 +119,6 @@ pub struct WallFor<'a> {
 
 pub fn cli_home(cli: Cli) -> (PathBuf, Option<PathBuf>) {
     match cli {
-        Cli::Codex => (super::codex::home(), None),
         Cli::Agy => (super::clients::home().join(".gemini"), None),
         Cli::Claude => {
             let home = claude_home();
@@ -363,7 +362,6 @@ fn build(task: &WallFor) -> Result<Wall, WallRefused> {
     };
     let project = match (task.keeps, task.cli) {
         (false, _) => None,
-        (true, Cli::Codex) => Some(resolve(&cli_home.join(rules::SESSIONS_NAME))?),
         (true, Cli::Agy) => return Err(failed(NO_RULES)),
         (true, Cli::Claude) => {
             let dir = resolve(task.task_dir)?;

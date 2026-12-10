@@ -569,6 +569,19 @@ pub fn ad_blocking_off_sites(profile: Id) -> String {
     text_of(bc::bc_ad_blocking_off_sites, profile)
 }
 
+pub fn ad_block_filters() -> String {
+    text(bc::bc_ad_block_filters)
+}
+
+pub fn ad_block_filters_locked() -> bool {
+    unsafe { bc::bc_ad_block_filters_locked() }
+}
+
+pub fn set_ad_block_filters(filters: &str) {
+    let filters = c_text_or_blank(filters);
+    unsafe { bc::bc_set_ad_block_filters(filters.as_ptr()) }
+}
+
 pub fn tab_set_pinned_url(tab: Id, url: &str) {
     let url = c_text_or_blank(url);
     unsafe { bc::bc_tab_set_pinned_url(tab, url.as_ptr()) }

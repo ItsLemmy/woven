@@ -144,6 +144,7 @@ pub fn read(source: &Source, picked: &[Kind], now: SystemTime) -> Result<Found, 
             found.favorites = sidebar.favorites;
         }
     }
+    found.note = found.note.or_else(|| super::sidebar::note(source));
     let name = source.browser.name;
     let since = now
         .checked_sub(Duration::from_secs(HISTORY_DAYS * 24 * 60 * 60))

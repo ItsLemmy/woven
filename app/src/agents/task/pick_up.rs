@@ -29,7 +29,7 @@ pub enum CardTile {
 }
 
 impl Agents {
-    pub(super) fn kept_root(&self) -> Option<PathBuf> {
+    pub(in crate::agents) fn kept_root(&self) -> Option<PathBuf> {
         (self.tasks.dir.as_ref()).map(|dir| dir.join(kept::FOLDER))
     }
 
@@ -135,13 +135,26 @@ impl Agents {
         self.task(agent).is_some_and(|task| task.private)
     }
 
-    pub(super) fn kept_started(&mut self, agent: &str, road: super::Road, keep: &Keep) {
+    pub(super) fn kept_started(
+        &mut self,
+        agent: &str,
+        road: super::Road,
+        keep: &Keep,
+        cx: &mut Context<Self>,
+    ) {
         let (Keep::New(id), Some(root)) = (keep, self.kept_root()) else {
             return;
         };
-        if let Some(record) = self.tasks.kept.of_mut(agent) {
-            (record.road, record.id) = (road, id.clone());
-            return self.tasks.kept.write(&root);
+        if self.tasks.kept.of(agent).is_some() {
+            let switched = self.tasks.kept.switch(agent, road, id.clone());
+            self.tasks.kept.write(&root);
+            let Some((old, from, projects)) = switched else {
+                return;
+            };
+            let session = (old, self.program_of(&from), projects);
+            cx.background_spawn(async move { remove_session(&session, &root) })
+                .detach();
+            return;
         }
         let (home, started) =
             (self.task(agent)).map_or((0, SystemTime::now()), |task| (task.home, task.started));
@@ -742,12 +755,8 @@ impl Agents {
         };
         let removing: Vec<_> = (self.tasks.kept.removing(which).into_iter())
             .map(|(id, road)| {
-                let found = (road.cli()).map(|cli| {
-                    let found = self.tasks.found.get(&cli).cloned().unwrap_or_default();
-                    (cli, found.program, found.path)
-                });
                 let projects = self.tasks.kept.projects_of(&id);
-                (id, found, projects)
+                (id, self.program_of(&road), projects)
             })
             .collect();
         if removing.is_empty() {
@@ -764,16 +773,8 @@ impl Agents {
         cx.notify();
         let folder = root.clone();
         let removed = cx.background_spawn(async move {
-            let removed = kept::remove_each(removing, kept::AT_ONCE, |(id, program, projects)| {
-                if !projects.is_empty() {
-                    return kept::remove_projects(projects, &folder, id);
-                }
-                let Some((cli, program, path)) = program else {
-                    return true;
-                };
-                (program.as_ref()).is_some_and(|program| {
-                    kept::remove(*cli, program, path.as_deref(), &folder, id)
-                })
+            let removed = kept::remove_each(removing, kept::AT_ONCE, |session| {
+                remove_session(session, &folder)
             });
             (removed.into_iter())
                 .map(|((id, ..), removed)| (id, removed))
@@ -796,6 +797,30 @@ impl Agents {
         })
         .detach();
     }
+}
+
+type Program = (Cli, Option<PathBuf>, Option<String>);
+
+impl Agents {
+    fn program_of(&self, road: &super::Road) -> Option<Program> {
+        (road.cli()).map(|cli| {
+            let found = self.tasks.found.get(&cli).cloned().unwrap_or_default();
+            (cli, found.program, found.path)
+        })
+    }
+}
+
+fn remove_session(
+    (id, program, projects): &(kept::Id, Option<Program>, Vec<PathBuf>),
+    root: &Path,
+) -> bool {
+    if !projects.is_empty() {
+        return kept::remove_projects(projects, root, id);
+    }
+    let Some((cli, program, path)) = program else {
+        return true;
+    };
+    (program.as_ref()).is_some_and(|program| kept::remove(*cli, program, path.as_deref(), root, id))
 }
 
 pub(super) fn replies(task: &Task) -> usize {
@@ -887,6 +912,7 @@ impl Task {
             writing: None,
             named: None,
             tier: Tier::default(),
+            saved_logins: None,
             stops: Vec::new(),
             stopped_turns: Vec::new(),
             picked_from: None,
@@ -909,6 +935,7 @@ impl Task {
             steered: 0,
             transcript: None,
             switched: None,
+            loop_left: None,
             names: crate::agents::files::Names::default(),
         }
     }

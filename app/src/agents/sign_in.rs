@@ -265,10 +265,8 @@ impl Agents {
 
 impl Agents {
     pub fn assistant_row(&self, cli: Cli) -> Shown {
-        let found = self.tasks.found.get(&cli);
-        let plan = found.and_then(|found| found.plan.as_deref());
         let row = self.sign_in_row(cli);
-        let mut shown = shown(cli, self.found(cli), plan, &row);
+        let mut shown = shown(cli, self.found(cli), &row);
         let sign_ins = &self.tasks.sign_ins;
         if row == Row::SigningIn && sign_ins.running.get(&cli).is_some_and(|run| run.here) {
             shown.line = CHATGPT_WAITING.into();

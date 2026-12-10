@@ -283,6 +283,7 @@ pub fn live_thread(agent: &str, shell: &Shell, cx: &App) -> Option<Live> {
     let mut thread = build_thread_snapshot(&card, &conversation, stops.last(), tiles, clock);
     thread.space = shell.space_name().as_ref().into();
     thread.open_tabs = open_tabs(shell);
+    thread.saved_logins = agents.task_saved_logins(agent);
     let (composer, efforts) = composer_of(&conversation, models, model);
     Some(Live {
         thread,
@@ -357,6 +358,7 @@ pub fn thread_orders(action: ThreadAction, live: &Live) -> Vec<Order> {
                 vec![Order::Task(TaskAction::SetTier(ask.lift))]
             }
         },
+        ThreadAction::SavedLogins(on) => vec![Order::Task(TaskAction::SavedLogins(on))],
         ThreadAction::CollapseSidebar(folded) => vec![Order::Fold(folded)],
         ThreadAction::Close => vec![Order::Close],
     }
@@ -953,6 +955,11 @@ mod tests {
     fn stop_and_close_and_the_sidebar_route_as_orders() {
         let live = live(&card(Dot::Working, Wait::Other), None);
         assert_eq!(thread_orders(ThreadAction::Stop, &live), [Order::Stop]);
+        assert_eq!(
+            thread_orders(ThreadAction::SavedLogins(true), &live),
+            [Order::Task(TaskAction::SavedLogins(true))],
+            "the thread's own saved logins, never the setting"
+        );
         assert_eq!(
             thread_orders(ThreadAction::Tile(4, Move::Stop), &live),
             [Order::Stop]

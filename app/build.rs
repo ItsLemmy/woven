@@ -51,6 +51,7 @@ fn native(root: &Path, header: &Path, os: &str) {
                 "platform/mac/needs_you.mm",
                 "platform/mac/updates.mm",
                 "platform/mac/scripting.mm",
+                "platform/mac/vault_unlock.mm",
             ];
             watch(
                 root,

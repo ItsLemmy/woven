@@ -303,7 +303,7 @@ pub trait Browser {
     fn set_space_color(&self, space: u64, color: Option<u32>, cx: &mut App);
     fn set_space_icon(&self, space: u64, icon: &str, cx: &mut App);
     fn set_space_theme(&self, space: u64, theme: &str, cx: &mut App);
-    fn set_space_profile(&self, space: u64, profile: u64, cx: &mut App);
+    fn set_space_profile(&self, space: u64, profile: u64, cx: &mut App) -> bool;
     fn create_profile(&self, name: &str, cx: &mut App) -> u64;
     fn rename_profile(&self, profile: u64, name: &str, cx: &mut App);
     fn import_host(&self) -> Rc<dyn crate::import::Host>;
@@ -346,6 +346,13 @@ pub trait Browser {
     fn focus_page(&self, cx: &mut App);
     fn focus_page_end(&self, last: bool, cx: &mut App);
     fn lay_out_page(&self, frame: Bounds<Pixels>, radius: f32, cx: &mut App);
+    fn lay_out_page_input(
+        &self,
+        _pages: &[Bounds<Pixels>],
+        _viewport: Size<Pixels>,
+        _cx: &mut App,
+    ) {
+    }
     fn set_agent_page_size(&self, size: Size<Pixels>, cx: &mut App);
     fn set_focus_color(&self, color: u32, cx: &mut App);
     fn set_page_color(&self, color: u32, cx: &mut App);
@@ -420,6 +427,10 @@ pub trait Browser {
     fn ad_blocking(&self) -> bool {
         false
     }
+    fn picks_ad_filters(&self) -> bool {
+        false
+    }
+    fn add_ad_filter(&self, _profile: u64, _site: &str, _selector: &str, _cx: &mut App) {}
     fn playready_needs(&self) -> super::PlayReady {
         super::PlayReady::None
     }

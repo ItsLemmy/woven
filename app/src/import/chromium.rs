@@ -145,13 +145,13 @@ pub fn history(path: &Path, since: SystemTime) -> Result<Vec<Page>, ReadError> {
         "SELECT url, title, visit_count, typed_count, last_visit_time FROM urls \
          WHERE hidden = 0 AND last_visit_time > ?1 ORDER BY last_visit_time DESC",
     )?;
-    let rows = query.query_map([micros(since) + FROM_1601], |row| {
+    let rows = query.query_map([micros(since).saturating_add(FROM_1601)], |row| {
         Ok(Page {
             url: row.get(0)?,
             title: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
             visits: row.get::<_, i64>(2)?.max(0) as u32,
             typed: row.get::<_, i64>(3)?.max(0) as u32,
-            last_visit: row.get::<_, i64>(4)? - FROM_1601,
+            last_visit: row.get::<_, i64>(4)?.saturating_sub(FROM_1601),
         })
     })?;
     let mut pages = Vec::new();

@@ -3,6 +3,7 @@ use std::time::Duration;
 use gpui::SharedString;
 
 use super::*;
+use woven_ui::settings::Control;
 
 fn spaces() -> Vec<LiveSpace> {
     vec![
@@ -27,6 +28,10 @@ fn profiles() -> Vec<LiveProfile> {
             save_passwords: true,
             save_addresses: false,
             save_payments: false,
+            saved_logins: false,
+            sign_in_one_password: false,
+            sign_in_bitwarden: false,
+            bitwarden_unlock: Some(false),
             blocked: Vec::new(),
             sensitive: Vec::new(),
             lists: SiteLists::default(),
@@ -254,7 +259,6 @@ fn every_pref_routes_somewhere_real() {
         };
         assert_ne!(effect, Effect::Close, "{pref:?}");
         let kept = [
-            Pref::AgentAutofill,
             Pref::WebRtcPublicOnly,
             Pref::SyncServer,
             Pref::LinksFromApps,
@@ -263,6 +267,9 @@ fn every_pref_routes_somewhere_real() {
             Pref::AddBlocked,
             Pref::Grants,
             Pref::AddLinkRule,
+            Pref::Hooks,
+            Pref::AddHook,
+            Pref::BitwardenUnlock,
             Pref::ZoomedSites,
             Pref::AppOpens,
             Pref::EngineSites,
@@ -363,15 +370,100 @@ fn switches_reach_their_real_setters() {
 }
 
 #[test]
-fn invariants_keep_agent_autofill_and_strict_webrtc() {
+fn invariants_keep_agent_autofill_off_until_asked_and_strict_webrtc() {
     let mut state = build_settings_snapshot(&live());
-    for pref in [Pref::AgentAutofill, Pref::WebRtcPublicOnly] {
-        let change = state.toggle(pref).expect("a switch");
-        assert_eq!(changed(&state, change), Effect::Kept(pref));
-    }
+    let change = state.toggle(Pref::WebRtcPublicOnly).expect("a switch");
+    assert_eq!(
+        changed(&state, change),
+        Effect::Kept(Pref::WebRtcPublicOnly)
+    );
     let fresh = build_settings_snapshot(&live());
     assert!(!fresh.scope().prefs.agent_autofill);
     assert!(fresh.prefs.webrtc_public_interface_only);
+}
+
+#[test]
+fn saved_logins_for_agents_are_one_profiles_switch() {
+    let mut state = build_settings_snapshot(&live());
+    let change = state.toggle(Pref::AgentAutofill).expect("a switch");
+    let on = AgentEdit::SavedLogins {
+        profile: "Work".into(),
+        on: true,
+    };
+    assert_eq!(changed(&state, change), Effect::Agents(on));
+    let mut profiles = profiles();
+    profiles[1].saved_logins = true;
+    let mut shown = build_settings_snapshot(&Live { profiles, ..live() });
+    assert!(shown.scope().prefs.agent_autofill);
+    let change = shown.toggle(Pref::AgentAutofill).expect("a switch");
+    let off = AgentEdit::SavedLogins {
+        profile: "Work".into(),
+        on: false,
+    };
+    assert_eq!(changed(&shown, change), Effect::Agents(off));
+}
+
+#[test]
+fn password_managers_for_agents_are_off_and_one_profiles_switch_each() {
+    let mut state = build_settings_snapshot(&live());
+    assert!(!state.scope().prefs.sign_in_one_password);
+    assert!(!state.scope().prefs.sign_in_bitwarden);
+    assert!(
+        !state.shown(Pref::BitwardenUnlock),
+        "asked before Bitwarden is on"
+    );
+    let change = state.toggle(Pref::SignInOnePassword).expect("a switch");
+    let on = AgentEdit::SignInVault {
+        profile: "Work".into(),
+        vault: Vault::OnePassword,
+        on: true,
+    };
+    assert_eq!(changed(&state, change), Effect::Agents(on));
+    let change = state.toggle(Pref::SignInBitwarden).expect("a switch");
+    let on = AgentEdit::SignInVault {
+        profile: "Work".into(),
+        vault: Vault::Bitwarden,
+        on: true,
+    };
+    assert_eq!(changed(&state, change), Effect::Agents(on));
+    assert!(state.shown(Pref::BitwardenUnlock));
+}
+
+#[test]
+fn the_bitwarden_master_password_goes_to_the_keychain_and_is_never_printed() {
+    let mut profiles = profiles();
+    profiles[1].sign_in_bitwarden = true;
+    let mut state = build_settings_snapshot(&Live { profiles, ..live() });
+    assert_eq!(state.get(Pref::BitwardenUnlock), Control::Button("Set…"));
+    state.begin(Pref::BitwardenUnlock);
+    state.type_text("made-up-master-0001");
+    let change = state.commit().expect("a change");
+    assert!(!format!("{change:?}").contains("made-up-master-0001"));
+    let effect = changed(&state, change);
+    assert!(!format!("{effect:?}").contains("made-up-master-0001"));
+    let Effect::BitwardenUnlock(profile, password) = effect else {
+        panic!("{effect:?}");
+    };
+    assert_eq!(
+        (&*profile, password.as_str()),
+        ("Work", "made-up-master-0001")
+    );
+    assert_eq!(state.get(Pref::BitwardenUnlock), Control::Button("Change…"));
+    state.begin(Pref::BitwardenUnlock);
+    let Some(Change::BitwardenUnlock { password, .. }) = state.commit() else {
+        panic!("no change");
+    };
+    assert_eq!(password.as_str(), "", "empty forgets it");
+    assert_eq!(state.get(Pref::BitwardenUnlock), Control::Button("Set…"));
+}
+
+#[test]
+fn without_a_keychain_there_is_no_master_password_row() {
+    let mut profiles = profiles();
+    profiles[1].sign_in_bitwarden = true;
+    profiles[1].bitwarden_unlock = None;
+    let state = build_settings_snapshot(&Live { profiles, ..live() });
+    assert!(!state.shown(Pref::BitwardenUnlock));
 }
 
 #[test]
@@ -630,6 +722,7 @@ fn granted() -> Live {
         developer_mode: plain_sites("localhost\n127.0.0.1\nstaging.example\n"),
         system_engine: plain_sites("tv.example"),
         zoom: zoomed_sites("docs.example\t90\nnews.example\t125"),
+        filters: plain_sites("news.example##.promo\nexample.com###ad"),
     };
     live
 }
@@ -679,6 +772,7 @@ fn each_profile_shows_its_own_lists_in_the_rooms_that_own_them() {
         (SiteList::AppOpens, SettingsRoom::PrivacyPasswords, 1),
         (SiteList::SystemEngine, SettingsRoom::BrowsingDev, 1),
         (SiteList::DeveloperMode, SettingsRoom::BrowsingDev, 3),
+        (SiteList::Filters, SettingsRoom::PrivacyPasswords, 2),
     ] {
         let pref = list.pref();
         assert_eq!(pref.room(), room, "{list:?}");
@@ -709,6 +803,7 @@ fn taking_a_grant_back_reaches_the_core_for_its_profile() {
         (SiteList::DeveloperMode, 2, "staging.example"),
         (SiteList::SystemEngine, 0, "tv.example"),
         (SiteList::Zoom, 1, "news.example"),
+        (SiteList::Filters, 1, "example.com###ad"),
     ];
     for (list, at, key) in cases {
         let before = state.listed_sites(list).len();
@@ -843,4 +938,140 @@ fn a_never_answer_is_removed_and_an_always_one_revoked() {
         })
     );
     assert!(state.grants.is_empty(), "the row goes with it");
+}
+
+#[test]
+fn hide_cookie_notices_reaches_the_core_and_reads_back() {
+    let mut state = build_settings_snapshot(&Live {
+        hide_cookie_notices: Some(true),
+        ..live()
+    });
+    assert!(state.shown(Pref::HideCookieNotices));
+    let change = state.toggle(Pref::HideCookieNotices).unwrap();
+    assert_eq!(
+        changed(&state, change),
+        Effect::Core(CoreSwitch::HideCookieNotices, false)
+    );
+    let off = build_settings_snapshot(&Live {
+        hide_cookie_notices: Some(false),
+        ..live()
+    });
+    assert_eq!(off.prefs.hide_cookie_notices, Some(false));
+}
+
+#[test]
+fn an_engine_without_cookie_notices_offers_no_switch() {
+    let mut state = build_settings_snapshot(&Live {
+        hide_cookie_notices: None,
+        ..live()
+    });
+    assert!(!state.shown(Pref::HideCookieNotices));
+    assert_eq!(state.toggle(Pref::HideCookieNotices), None);
+    assert_eq!(
+        pref_effect(Pref::HideCookieNotices, &state),
+        Effect::Kept(Pref::HideCookieNotices)
+    );
+}
+
+#[test]
+fn my_filters_lists_each_rule_with_no_profile_name_and_is_gone_when_empty() {
+    use woven_ui::settings::Control;
+    let mut state = build_settings_snapshot(&granted());
+    assert!(state.shown(Pref::MyFilters));
+    assert_eq!(state.get(Pref::MyFilters), Control::Button("Manage ›"));
+    assert_eq!(
+        state.cue(Pref::MyFilters).as_deref(),
+        Some("news.example##.promo, example.com###ad"),
+        "filters reach every profile, so the cue names none"
+    );
+    assert!(
+        state
+            .prefs_in(SettingsRoom::PrivacyPasswords, "Privacy")
+            .contains(&Pref::MyFilters)
+    );
+    assert!(state.ungrant(SiteList::Filters, 0).is_some());
+    assert!(state.ungrant(SiteList::Filters, 0).is_some());
+    assert!(!state.shown(Pref::MyFilters), "no filters, no row");
+    assert_eq!(state.ungrant(SiteList::Filters, 0), None);
+}
+
+#[test]
+fn a_hook_shows_whether_and_when_it_last_ran_and_routes_to_agents() {
+    use crate::agents::hooks::{Hook, HookEvent, Last};
+    let now = SystemTime::now();
+    let hook = |last, running| Hook {
+        id: 5,
+        event: HookEvent::TaskEnded,
+        command: "say done".into(),
+        last,
+        running,
+    };
+    let failed = Last::Failed(now - Duration::from_secs(120), "it exited with 3".into());
+    let rows = [
+        (hook(None, 0), NOT_RUN),
+        (hook(Some(Last::Ran(now)), 0), "Last ran just now"),
+        (
+            hook(Some(failed.clone()), 0),
+            "Failed 2 min ago: it exited with 3",
+        ),
+        (hook(Some(failed), 1), "Running…"),
+    ];
+    for (hook, status) in rows {
+        let row = hook_row(&hook, now);
+        assert_eq!(
+            (row.id, &*row.command, &*row.status),
+            (5, "say done", status)
+        );
+        assert_eq!(row.cue(), format!("A thread ends · {status}"));
+    }
+    let state = build_settings_snapshot(&live());
+    let event = HookEvent::TabHanded;
+    let command: Arc<str> = "say handed".into();
+    assert_eq!(
+        changed(
+            &state,
+            Change::AddHook {
+                event,
+                command: command.clone()
+            }
+        ),
+        Effect::Agents(AgentEdit::AddHook(event, command))
+    );
+    assert_eq!(
+        changed(&state, Change::RemoveHook(5)),
+        Effect::Agents(AgentEdit::RemoveHook(5))
+    );
+}
+
+#[test]
+fn restore_pinned_urls_reaches_the_core_and_reads_back() {
+    let mut state = build_settings_snapshot(&Live {
+        restore_pinned_urls: Some(false),
+        ..live()
+    });
+    assert!(state.shown(Pref::RestorePinnedUrls));
+    let change = state.toggle(Pref::RestorePinnedUrls).unwrap();
+    assert_eq!(
+        changed(&state, change),
+        Effect::Core(CoreSwitch::RestorePinnedUrls, true)
+    );
+    let on = build_settings_snapshot(&Live {
+        restore_pinned_urls: Some(true),
+        ..live()
+    });
+    assert_eq!(on.prefs.restore_pinned_urls, Some(true));
+}
+
+#[test]
+fn an_engine_without_restore_pinned_urls_offers_no_switch() {
+    let mut state = build_settings_snapshot(&Live {
+        restore_pinned_urls: None,
+        ..live()
+    });
+    assert!(!state.shown(Pref::RestorePinnedUrls));
+    assert_eq!(state.toggle(Pref::RestorePinnedUrls), None);
+    assert_eq!(
+        pref_effect(Pref::RestorePinnedUrls, &state),
+        Effect::Kept(Pref::RestorePinnedUrls)
+    );
 }

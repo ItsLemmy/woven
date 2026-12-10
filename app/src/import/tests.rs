@@ -331,12 +331,17 @@ fn the_mac_finds_arc_with_its_profiles() {
 }
 
 #[test]
-fn a_sidebar_not_read_yet_adds_nothing() {
+fn a_sidebar_not_read_adds_only_the_readers_note() {
+    use super::found::Note;
     let home = home("sidebar-not-read");
     chromium_dir(home.join("Library/Application Support/Dia/User Data"), 10);
     firefox_dir(home.join(".zen"), 10);
     let sidebar = [Kind::Spaces, Kind::OpenTabs, Kind::Favorites];
-    for (os, name) in [(Os::Mac, "Dia"), (Os::Linux, "Zen")] {
+    let note = |said| Some(Note { said, action: None });
+    for (os, name, note) in [
+        (Os::Mac, "Dia", None),
+        (Os::Linux, "Zen", note(super::zen::BEFORE_1_18)),
+    ] {
         let sources = sources::find(&Roots::under(&home, os));
         let source = (sources.iter())
             .find(|source| source.browser.name == name)
@@ -344,7 +349,14 @@ fn a_sidebar_not_read_yet_adds_nothing() {
         assert!(!super::sidebar::has(source), "{name}");
         assert!(!read::kinds(source).contains(&Kind::Spaces), "{name}");
         let found = read::read(source, &sidebar, SystemTime::now()).unwrap();
-        assert_eq!(found, Found::default(), "{name}");
+        assert_eq!(
+            found,
+            Found {
+                note,
+                ..Found::default()
+            },
+            "{name}"
+        );
     }
     fs::remove_dir_all(home).unwrap();
 }
@@ -595,6 +607,11 @@ fn windows_finds_the_chromium_family_operas_profile_and_store_installs() {
     chrome("imput/Helium/User Data", 80);
     firefox_dir(home.join("AppData/Roaming/zen"), 90);
     firefox_dir(home.join("AppData/Roaming/librewolf"), 100);
+    chrome(
+        "Packages/TheBrowserCompany.Dia_ttt1ap7aakyb4/LocalCache/Local/Dia/User Data",
+        110,
+    );
+    chrome("Dia/User Data", 120);
     write(home.join(".config/google-chrome/Default/Preferences"), "{}");
     firefox_dir(home.join(".mozilla/firefox"), 5);
     assert_eq!(
@@ -610,6 +627,8 @@ fn windows_finds_the_chromium_family_operas_profile_and_store_installs() {
             "Helium",
             "Zen",
             "LibreWolf",
+            "Dia (Microsoft Store)",
+            "Dia",
         ]
     );
     fs::remove_dir_all(home).unwrap();

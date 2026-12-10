@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use super::files::{self, Given, Names, Never, Picked, never_grantable};
 use super::helpers::{self, Helpers};
+use super::hooks::HookEvent;
 use super::picture::Picture;
 use super::ready::{Found, Ready};
 use super::runner::{self, Cli, Failure, Launch, Out, Process};
@@ -433,6 +434,7 @@ pub struct Task {
     process: Option<runner::Running>,
     asking: Option<(u64, mpsc::Sender<ToolResult>)>,
     pub tier: Tier,
+    pub(super) saved_logins: Option<bool>,
     pub stops: Vec<Stop>,
     pub stopped_turns: Vec<usize>,
     pub(super) picked_from: Option<Tier>,
@@ -455,6 +457,7 @@ pub struct Task {
     pub(super) steered: u32,
     pub(super) transcript: Option<Vec<super::model::Item>>,
     pub(super) switched: Option<Road>,
+    pub(super) loop_left: Option<(Vec<super::model::Item>, usize)>,
     pub(super) seen_tabs: Vec<u64>,
     pub(super) kept_tabs: Vec<u64>,
 }
@@ -497,7 +500,7 @@ impl Session {
 }
 
 impl Task {
-    fn shown_title(&self) -> SharedString {
+    pub(super) fn shown_title(&self) -> SharedString {
         handed::titled(self.title.clone(), self.sends.first())
     }
 
@@ -768,6 +771,7 @@ pub enum TaskAction {
     CancelSignIn,
     SetTier(Tier),
     PickTier(Tier),
+    SavedLogins(bool),
     PickModel(SharedString, String),
     PickEffort(Option<String>),
     SendQueued(usize),
@@ -958,6 +962,7 @@ pub struct Tasks {
         gpui::Task<()>,
     )>,
     pub accounts: Vec<super::turns::run::Account>,
+    pub account_sign_ins: super::accounts::SignIns,
     pub(super) calls: Option<(
         futures::channel::mpsc::UnboundedSender<super::Event>,
         gpui::Task<()>,
@@ -996,10 +1001,6 @@ impl Agents {
         effort: Option<&'static str>,
     ) {
         let last = self.composer_last(space);
-        let effort = match cli.efforts().is_empty() {
-            true => last.effort,
-            false => effort,
-        };
         let started = model.map(|model| (cli, model));
         self.keep_composer(
             space,
@@ -1198,6 +1199,7 @@ impl Agents {
             TaskAction::SetTier(tier) | TaskAction::PickTier(tier) => {
                 self.set_tier(agent, tier, cx)
             }
+            TaskAction::SavedLogins(on) => self.set_task_saved_logins(agent, on, cx),
             TaskAction::PagesBack => self.pages_back(agent, cx),
             TaskAction::NotNow(key) => self.not_now(agent, key, cx),
             TaskAction::RevokeFolder => self.revoke_folder(agent, cx),
@@ -1362,7 +1364,12 @@ impl Agents {
                 false => Vec::new(),
             },
             adds_files: self.adds_files(task),
-            images_in: task.cli().is_some_and(|cli| cli.caps().images_in),
+            images_in: match task.road.as_ref() {
+                Some(Road::Loop { account, model }) => {
+                    (self.loop_model(account, model)).is_some_and(|listed| listed.caps.images_in)
+                }
+                _ => task.cli().is_some_and(|cli| cli.caps().images_in),
+            },
             model: self.task_model_chip(task),
             effort: (self.task_efforts(task))
                 .filter(|(levels, _)| !levels.is_empty() && task.session.is_none())
@@ -1388,7 +1395,11 @@ impl Agents {
                 };
                 Some((super::provider::mark(cli.id()), word.clone(), word, true))
             }
-            Road::Loop { .. } => Some((None, task.model.clone(), task.model.clone(), true)),
+            Road::Loop { account, .. } => {
+                let mark = (self.loop_account(account))
+                    .and_then(|account| super::provider::mark(account.wire.maker()));
+                Some((mark, task.model.clone(), task.model.clone(), true))
+            }
         }
     }
 
@@ -1402,7 +1413,8 @@ impl Agents {
             Road::Loop { account, model } => {
                 let listed = self.loop_model(account, model)?;
                 let levels = listed.caps.efforts.iter().filter_map(|each| level(each));
-                Some((levels.collect(), None))
+                let default = listed.caps.effort.as_deref().and_then(level);
+                Some((levels.collect(), default))
             }
         }
     }
@@ -1826,22 +1838,18 @@ impl Agents {
         let Some(road) = self.task(agent).and_then(|task| task.road.clone()) else {
             return;
         };
-        let (to, name, run_on) = match Cli::from_id(on) {
+        let (to, name) = match Cli::from_id(on) {
             Some(cli) => {
                 if !self.ask_agents().iter().any(|agent| agent.cli == cli) {
                     return;
                 }
                 let listing = self.task_listing(cli);
                 match id.is_empty() {
-                    true => (
-                        Road::Program(cli),
-                        String::new(),
-                        listing.default_id.clone(),
-                    ),
+                    true => (Road::Program(cli), String::new()),
                     false => match (listing.listed.iter().chain(&listing.more))
                         .find(|(each, _)| each == id)
                     {
-                        Some((id, name)) => (Road::Program(cli), name.clone(), Some(id.clone())),
+                        Some((_, name)) => (Road::Program(cli), name.clone()),
                         None => return,
                     },
                 }
@@ -1857,7 +1865,7 @@ impl Agents {
                     return;
                 };
                 let name = listed.name.clone();
-                (to, name, None)
+                (to, name)
             }
         };
         let said: SharedString = match name.is_empty() {
@@ -1885,17 +1893,10 @@ impl Agents {
         let Some(task) = self.task_mut(agent) else {
             return;
         };
-        let keeps_run = to == road && road.cli().is_some_and(Cli::switches_model);
         task.model_id = Some(id.to_string());
         task.model = name.into();
-        if keeps_run {
-            if let (Some(process), Some(run_on)) = (task.process.as_mut(), run_on) {
-                process.set_model(&run_on);
-            }
-        } else {
-            task.switched.get_or_insert(road.clone());
-            task.road = Some(to.clone());
-        }
+        task.switched.get_or_insert(road.clone());
+        task.road = Some(to.clone());
         let takes = |level: &str| match &to {
             Road::Program(cli) => cli.efforts().contains(&level),
             Road::Loop { account, model } => (self.loop_model(account, model))
@@ -2096,6 +2097,7 @@ impl Agents {
             writing: None,
             named: None,
             tier,
+            saved_logins: None,
             stops: Vec::new(),
             stopped_turns: Vec::new(),
             picked_from: None,
@@ -2119,6 +2121,7 @@ impl Agents {
             steered: 0,
             transcript: None,
             switched: None,
+            loop_left: None,
         };
         self.tasks.tasks.push(task);
         self.tokens_changed();
@@ -2420,7 +2423,7 @@ impl Agents {
             model: self.launch_model(thread, cli),
             effort: task.effort.clone(),
             instructions: tools::STRAND_INSTRUCTIONS.into(),
-            tools: tools::handed(strand, cli),
+            tools: tools::handed(strand),
             wall,
             reads: task.reads(),
             pictures: Vec::new(),
@@ -2488,7 +2491,7 @@ impl Agents {
             model,
             effort,
             instructions: tools::task_instructions(task.tier, self.your_tabs()),
-            tools: (tools::handed(agent, cli).into_iter())
+            tools: (tools::handed(agent).into_iter())
                 .filter(|tool| self.your_tabs() || !tools::YOUR_TABS.contains(&tool.as_str()))
                 .collect(),
             wall,
@@ -2507,7 +2510,7 @@ impl Agents {
                     task.reach_changed = false;
                     task.transcript = None;
                 }
-                self.kept_started(agent, cli.into(), &keep);
+                self.kept_started(agent, cli.into(), &keep, cx);
                 if let Some(project) = project {
                     self.kept_made(agent, &project);
                 }
@@ -2690,6 +2693,7 @@ impl Agents {
                 }
                 if rests {
                     self.thread_rests(&agent);
+                    self.hook(HookEvent::TaskEnded, &agent, (0, 0), cx);
                 }
                 self.keep_ended(&agent, cx);
                 self.send_next_queued(&agent, cx);
@@ -2778,13 +2782,18 @@ impl Agents {
             self.tasks.limits.insert(cli, resets.clone());
         }
         self.hand_all_back(agent, cx);
+        let mut ends = false;
         if let Some(task) = self.task_mut(agent) {
+            ends = task.ended.is_none();
             task.state = state;
             task.end(SystemTime::now());
             task.waiting = None;
             task.writing = None;
         }
         self.thread_rests(agent);
+        if ends {
+            self.hook(HookEvent::TaskEnded, agent, (0, 0), cx);
+        }
         self.keep_ended(agent, cx);
         self.forget_waiting(agent, None, cx);
         match needs_update {
@@ -2910,7 +2919,7 @@ impl Agents {
         });
         if other_effort {
             self.end_outgrown_run(agent, cx);
-            self.take_switch(agent);
+            self.take_switch(agent, cx);
         }
         let resumes = self.resumes(agent);
         let Some(task) = self.task_mut(agent) else {
@@ -2948,7 +2957,7 @@ impl Agents {
         if !matches!(sent, Some(Ok(()))) {
             task.pictures = pictures;
             let first = match (resumes, self.task(agent)) {
-                (false, Some(task)) => self.first_again(task, text, Some(&reply)),
+                (false, Some(task)) => self.first_again(task, text, Some(&reply), cx),
                 _ => text.to_string(),
             };
             self.launch(agent, &first, cx);
@@ -2989,7 +2998,7 @@ impl Agents {
         let outgrown = |task: &Task| task.effort_outgrown() || task.switched.is_some();
         if self.task(agent).is_some_and(outgrown) {
             self.end_outgrown_run(agent, cx);
-            self.take_switch(agent);
+            self.take_switch(agent, cx);
         }
         self.log_pages(agent, pages.len());
         let resumes = self.resumes(agent);
@@ -3015,7 +3024,7 @@ impl Agents {
             _ => {
                 task.pictures = pictures;
                 let first = match (resumes, self.task(agent)) {
-                    (false, Some(task)) => self.first_again(task, &text, None),
+                    (false, Some(task)) => self.first_again(task, &text, None, cx),
                     _ => text,
                 };
                 self.launch(agent, &first, cx);
@@ -3138,6 +3147,7 @@ impl Agents {
         }
         self.you_stopped(agent, cx);
         self.thread_rests(agent);
+        self.hook(HookEvent::TaskEnded, agent, (0, 0), cx);
         self.keep_ended(agent, cx);
         self.stop_agent(agent, cx);
         cx.notify();
@@ -4055,6 +4065,7 @@ impl Agents {
             writing: None,
             named: None,
             tier,
+            saved_logins: None,
             stops: Vec::new(),
             stopped_turns: Vec::new(),
             picked_from: None,
@@ -4078,6 +4089,7 @@ impl Agents {
             steered: 0,
             transcript: None,
             switched: None,
+            loop_left: None,
         });
         cx.notify();
         Some(key)
@@ -4320,7 +4332,7 @@ impl Agents {
         }
     }
 
-    pub(super) fn session_stopped(&mut self, agent: &str, cx: &App) {
+    pub(super) fn session_stopped(&mut self, agent: &str, cx: &mut Context<Self>) {
         let now = Instant::now();
         let mut stopped = Vec::new();
         let live = (self.tasks.tasks.iter_mut()).filter(|task| {
@@ -4340,6 +4352,7 @@ impl Agents {
         }
         for key in stopped {
             self.you_stopped(&key, cx);
+            self.hook(HookEvent::TaskEnded, &key, (0, 0), cx);
         }
     }
 
@@ -4521,6 +4534,7 @@ impl Agents {
         for agent in members {
             self.command_gone(&agent, cx);
         }
+        self.hook(HookEvent::TaskEnded, key, (0, 0), cx);
         cx.notify();
     }
 
@@ -4728,6 +4742,7 @@ impl Agents {
                 };
                 task.asking = Some((number, reply));
                 self.thread_rests(agent);
+                self.hook(HookEvent::AgentAsked, agent, (0, 0), cx);
                 self.note(agent, 0, "ask", "", "");
             }
             "finish" => {
@@ -4790,6 +4805,7 @@ impl Agents {
                 };
                 task.end(SystemTime::now());
                 self.thread_rests(agent);
+                self.hook(HookEvent::TaskEnded, agent, (0, 0), cx);
                 self.keep_ended(agent, cx);
                 self.note(agent, 0, "finish", &site, "");
                 _ = reply.send(ToolResult::text(

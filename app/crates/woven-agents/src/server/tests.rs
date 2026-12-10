@@ -44,6 +44,7 @@ fn on() -> Switches {
         threads: Arc::new(AtomicBool::new(true)),
         others: Arc::new(AtomicBool::new(true)),
         your_tabs: Arc::new(AtomicBool::new(true)),
+        page_tools: Arc::new(AtomicBool::new(true)),
     }
 }
 
@@ -392,6 +393,8 @@ fn the_server_answers_what_needs_no_browser() {
             "read_page",
             "wait_for_event",
             "page_log",
+            "offered_tools",
+            "use_offered_tool",
             "click",
             "type",
             "click_at",
@@ -405,6 +408,7 @@ fn the_server_answers_what_needs_no_browser() {
             "run_steps",
             "upload",
             "hand_off",
+            "sign_in",
             "ask_for_tab",
             "give_tab_to_user",
             "pin_tab",

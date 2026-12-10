@@ -268,6 +268,7 @@ pub(super) fn act(shell: &Entity<Shell>, engine: &Engine, action: SheetAction, c
             }
         }
         SheetAction::CloseTab(tab) => Navigator::close_tab(engine, tab, cx),
+        SheetAction::CloseSplit(tab) => shell.update(cx, |shell, cx| shell.close_split_of(tab, cx)),
         SheetAction::DuplicateTab(tab) => run_on(shell, tab, Command::DuplicateTab, cx),
         SheetAction::CopyUrl(tab) => run_on(shell, tab, Command::CopyUrl, cx),
         SheetAction::RenameTab(tab) => run_on(shell, tab, Command::RenameTab, cx),

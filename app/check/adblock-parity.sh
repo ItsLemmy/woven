@@ -211,17 +211,28 @@ look_content() {
 videos="$dir/videos.txt"
 : > "$videos"
 watch_video() {
-  watched=$1 ad=no-ad played=none met= state=- why= since=$(date +%s)
+  watched=$1 ad=no-ad played=none met= state=- why= idle=0 since=$(date +%s)
   while [ $(($(date +%s) - since)) -lt 30 ]; do
     set -- $(video https://www.youtube.com/watch)
     if [ $# -ge 4 ]; then
       state=$4
       why=$(echo "$*" | cut -d' ' -f5-)
+      if [ "$2 $4 $5 $6 $8" = "paused -1 unasked unstarted 4" ]; then
+        idle=$((idle + 1))
+      else
+        idle=0
+      fi
       case $4 in
         refused | cued)
           if [ -z "$met" ]; then
             send key k
             met=$4
+          fi
+          ;;
+        -1)
+          if [ -z "$met" ] && [ "$idle" -ge 4 ]; then
+            send key k
+            met=unasked
           fi
           ;;
       esac
@@ -414,6 +425,8 @@ def video_said(video):
     met = video.get("met")
     if met in ("refused", "cued"):
         return f"{said}, {met} and pressed play"
+    if met == "unasked":
+        return f"{said}, never asked to play, so pressed play"
     if met and plays(video):
         return f"{said}, by itself with no press"
     if met:

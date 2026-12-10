@@ -256,6 +256,10 @@ impl Shell {
             Some(title) => with_translate(items, title),
             None => items,
         };
+        let items = match self.block_pick_site(tab) {
+            Some(_) => with_block_element(items, !super::keys::OFF_THE_MAC),
+            None => items,
+        };
         let commands: Vec<i32> = items.iter().map(|item| item.command).collect();
         self.context_menu_in(
             entries(&items),
@@ -268,6 +272,11 @@ impl Shell {
                     shell.run_translate_row(tab, cx);
                     return;
                 }
+                if command == Some(BLOCK_ELEMENT) {
+                    shell.browser.close_page_menu(tab, None, cx);
+                    shell.start_block_pick(tab, cx);
+                    return;
+                }
                 shell.browser.close_page_menu(tab, command, cx);
             }),
             cx,
@@ -276,6 +285,39 @@ impl Shell {
 }
 
 const TRANSLATE: i32 = i32::MIN;
+const BLOCK_ELEMENT: i32 = i32::MIN + 1;
+
+fn with_block_element(mut items: Vec<PageMenuItem>, mac: bool) -> Vec<PageMenuItem> {
+    let row = PageMenuItem {
+        command: BLOCK_ELEMENT,
+        title: if mac {
+            "Block Element…"
+        } else {
+            "Block element…"
+        }
+        .into(),
+        parent: None,
+        enabled: true,
+        checked: false,
+    };
+    let Some(at) = (items.iter()).position(|item| item.command == INSPECT && item.parent.is_none())
+    else {
+        let line = PageMenuItem {
+            command: 0,
+            title: SharedString::default(),
+            ..row.clone()
+        };
+        items.extend([line, row]);
+        return items;
+    };
+    for item in &mut items[at..] {
+        if let Some(parent) = item.parent.as_mut().filter(|parent| **parent >= at) {
+            *parent += 1;
+        }
+    }
+    items.insert(at, row);
+    items
+}
 
 const VIEW_SOURCE: i32 = 35002;
 const PRINT: i32 = 35003;
@@ -556,6 +598,24 @@ mod tests {
         let field = made_up("field", false);
         assert!(titles(&field).contains(&"Paste as plain text"));
         assert!(titles(&made_up("field", true)).contains(&"Paste and Match Style"));
+    }
+
+    #[test]
+    fn block_element_sits_just_above_inspect_and_keeps_each_submenu_under_its_own() {
+        let mut menu = field_menu();
+        menu[11].command = INSPECT;
+        let items = with_block_element(menu, true);
+        assert_eq!(
+            titles(&items)[10..],
+            ["", "Block Element…", "Inspect"],
+            "{:?}",
+            titles(&items)
+        );
+        assert_eq!(items[11].command, BLOCK_ELEMENT);
+        assert_eq!((items[8].parent, items[9].parent), (Some(7), Some(7)));
+        let elsewhere = with_block_element(vec![row(1, "Copy")], false);
+        assert_eq!(titles(&elsewhere), ["Copy", "", "Block element…"]);
+        assert!(!entries(&elsewhere)[1].enabled, "the line isn't a row");
     }
 
     #[test]

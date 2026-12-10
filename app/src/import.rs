@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod adversarial_tests;
 #[path = "../platform/linux/app_icons.rs"]
 pub mod app_icons;
 pub mod arc;
@@ -6,6 +8,7 @@ mod arrival;
 mod bring;
 pub mod chromium;
 pub mod dia;
+mod dia_live;
 pub mod extensions;
 pub mod firefox;
 pub mod found;
@@ -2665,6 +2668,16 @@ impl ImportView {
         Some(into_note(&read.into))
     }
 
+    pub(crate) fn spaces_note(&self) -> Option<&'static str> {
+        let Step::Pick {
+            read: Some(read), ..
+        } = &self.step
+        else {
+            return None;
+        };
+        read.found.note.as_ref().map(|note| note.said)
+    }
+
     fn picking(&self, source: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
         let look = &self.look;
         let Step::Pick {
@@ -2729,6 +2742,9 @@ impl ImportView {
         let bookmarks = read.as_ref().is_some_and(|read| read.tally.bookmarks > 0);
         let chooser =
             (bookmarks && picked.contains(&Kind::Bookmarks)).then(|| self.folder_chooser(cx));
+        let spaces_note = self
+            .spaces_note()
+            .map(|said| marked(look, said).mt_0().px(px(ROW_X)));
         let nothing = self
             .nothing()
             .map(|nothing| marked(look, &nothing).mt_0().px(px(ROW_X)));
@@ -2739,6 +2755,7 @@ impl ImportView {
             .note()
             .map(|note| marked(look, &note).mt_0().px(px(ROW_X)));
         let lines = (div().flex().flex_col())
+            .children(spaces_note)
             .children(nothing)
             .children(left_out)
             .children(note);

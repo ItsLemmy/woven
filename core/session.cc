@@ -42,6 +42,7 @@
 #include "browser_core/host.h"
 #include "browser_core/kept_rule.h"
 #include "browser_core/launch_space_rule.h"
+#include "browser_core/pinned_url.h"
 #include "browser_core/profiles.h"
 #include "browser_core/session_keep_rule.h"
 #include "browser_core/sidebar_backups.h"
@@ -705,6 +706,7 @@ std::optional<std::string> ToJson(const Saved& saved) {
                            .Set("favorites_scope", ScopeName(saved.settings.favorites_scope))
                            .Set("unload_idle_tabs", saved.settings.unload_idle_tabs)
                            .Set("ad_blocking", saved.settings.ad_blocking)
+                           .Set("cookie_notices_hidden", saved.settings.cookie_notices_hidden)
                            .Set("send_crash_reports", saved.settings.send_crash_reports)
                            .Set("relay_calls", saved.settings.relay_calls)
                            .Set("link_previews", saved.settings.link_previews)
@@ -719,7 +721,8 @@ std::optional<std::string> ToJson(const Saved& saved) {
                            .Set("page_zoom", saved.settings.page_zoom)
                            .Set("notification_prompts", saved.settings.notification_prompts)
                            .Set("appearance", saved.settings.appearance)
-                           .Set("space_header", saved.settings.space_header));
+                           .Set("space_header", saved.settings.space_header)
+                           .Set("restore_pinned_urls", saved.settings.restore_pinned_urls));
   base::DictValue lists;
   for (const auto& [key, on] : saved.settings.ad_block_lists) {
     lists.Set(key, on);
@@ -1033,6 +1036,8 @@ std::optional<Saved> Read(const base::FilePath& path) {
     }
     saved.settings.unload_idle_tabs = settings->FindBool("unload_idle_tabs").value_or(true);
     saved.settings.ad_blocking = settings->FindBool("ad_blocking").value_or(true);
+    saved.settings.cookie_notices_hidden =
+        settings->FindBool("cookie_notices_hidden").value_or(true);
     if (const base::DictValue* lists = settings->FindDict("ad_block_lists")) {
       for (const auto [key, on] : *lists) {
         if (on.is_bool()) {
@@ -1064,6 +1069,8 @@ std::optional<Saved> Read(const base::FilePath& path) {
     const int appearance = settings->FindInt("appearance").value_or(0);
     saved.settings.appearance = appearance >= 0 && appearance <= 2 ? appearance : 0;
     saved.settings.space_header = settings->FindBool("space_header").value_or(false);
+    saved.settings.restore_pinned_urls =
+        settings->FindBool("restore_pinned_urls").value_or(false);
     saved.settings.values = settings_values::Read(*settings);
   }
   return saved;
@@ -1603,7 +1610,8 @@ Space* RestoreSpace(Window& window,
                     const std::string& profile,
                     const SavedSpace& saved_space,
                     bc_id id,
-                    size_t at) {
+                    size_t at,
+                    bool launching) {
   Space* space = Space::Create(saved_space.name, id, saved_space.agent, at);
   space->SetColor(saved_space.color);
   space->SetIcon(saved_space.icon);
@@ -1611,6 +1619,7 @@ Space* RestoreSpace(Window& window,
   space->SetPinnedOpen(saved_space.pinned_open);
   space->SetTouched(saved_space.touched);
   space->SetProfile(profile);
+  const bool home_pinned = launching && !saved_space.agent && UserSettings().restore_pinned_urls;
   const bool whole = UserSettings().restore_windows;
   const bool selects = whole && !saved_space.agent;
   const auto restore = [&](const SavedTab& saved_tab, int index) -> bc_id {
@@ -1644,12 +1653,19 @@ Space* RestoreSpace(Window& window,
   for (int j = 0; j < pinned; ++j) {
     restore_folders(j);
     const SavedTab& saved_tab = saved_space.pinned[j];
-    if (bc_id tab = pinned_ids[j] = restore(saved_tab, j)) {
+    const GURL pinned_url = saved_tab.pinned_url.is_valid()
+                                ? saved_tab.pinned_url
+                                : saved_tab.history[saved_tab.current].virtual_url();
+    std::optional<SavedTab> home;
+    if (home_pinned) {
+      SavedTab copy = saved_tab;
+      if (HomeAtLaunch(true, copy.history, copy.current, pinned_url)) {
+        home = std::move(copy);
+      }
+    }
+    if (bc_id tab = pinned_ids[j] = restore(home ? *home : saved_tab, j)) {
       nodes[tab] = saved_tab.node;
-      space->AddPinned(tab, in(saved_tab.folder), space->pinned_rows().size(),
-                       saved_tab.pinned_url.is_valid()
-                           ? saved_tab.pinned_url
-                           : saved_tab.history[saved_tab.current].virtual_url());
+      space->AddPinned(tab, in(saved_tab.folder), space->pinned_rows().size(), pinned_url);
     }
   }
   restore_folders(saved_space.pinned.size());
@@ -1815,14 +1831,14 @@ bool RestoreSession(Window& window) {
 
 namespace {
 
-void PutBackSession(Window& window, Saved* saved);
+void PutBackSession(Window& window, Saved* saved, bool launching = false);
 
 bool RestoreSavedSession(Window& window) {
   std::optional<Saved> saved = g_saver ? g_saver->TakeLoaded() : std::nullopt;
   if (!saved || !StartProfile() || !Space::All().empty()) {
     return false;
   }
-  PutBackSession(window, &*saved);
+  PutBackSession(window, &*saved, true);
   return true;
 }
 
@@ -1863,7 +1879,7 @@ bool ReopenSavedSession(Window& window) {
   return true;
 }
 
-void PutBackSession(Window& window, Saved* saved) {
+void PutBackSession(Window& window, Saved* saved, bool launching) {
   std::vector<bc_id> favorites;
   for (const SavedTab& saved_tab : saved->favorites) {
     const bc_id tab = favorites.emplace_back(Tab::Restore(saved_tab.profile, saved_tab));
@@ -1878,7 +1894,8 @@ void PutBackSession(Window& window, Saved* saved) {
   RestoreFavoriteSplits(saved->favorites, favorites);
   RestoredSpaces().clear();
   for (const SavedSpace& saved_space : saved->spaces) {
-    Space* space = RestoreSpace(window, HomeFor(saved_space.profile), saved_space);
+    Space* space = RestoreSpace(window, HomeFor(saved_space.profile), saved_space, 0, SIZE_MAX,
+                                launching);
     RestoredSpaces().push_back(space->id());
     if (UserSettings().restore_windows && !saved_space.agent && saved_space.shown_favorite >= 0 &&
         favorites[saved_space.shown_favorite]) {

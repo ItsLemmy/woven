@@ -12,13 +12,14 @@ use woven_agents::tier::Tier;
 use woven_ui::field::{Effort, ModelChoice};
 use woven_ui::model::{ActivityEntry, SiteGrant, SpaceSummary, SurfaceStyle};
 use woven_ui::settings::{
-    AboutInfo, AddressPill, AppStarts, ArchiveAfter, Change, Choice, LinkRule, ListedSite, Notify,
-    PageZoom, Pref, Preferences, Profile, ProfilePrefs, Provider, ReleaseTrack, Request,
-    SearchEngine, SettingsHost, SettingsRoom, SettingsState, SettingsView, Sidebar, SiteList,
-    SiteLists, Startup,
+    AboutInfo, AddressPill, AppStarts, ArchiveAfter, Change, Choice, HookRow, LinkRule, ListedSite,
+    NOT_RUN, Notify, PageZoom, Pref, Preferences, Profile, ProfilePrefs, Provider, ReleaseTrack,
+    Request, SearchEngine, Secret, SettingsHost, SettingsRoom, SettingsState, SettingsView,
+    Sidebar, SiteList, SiteLists, Startup,
 };
 
 use crate::account::{self, Status};
+use crate::agents::vaults::Vault;
 use crate::agents::{self, Agents, Client};
 use crate::dialog::{self, Return};
 use crate::link_rules::{self, Condition, Rule};
@@ -87,6 +88,18 @@ pub trait AppHost {
         String::new()
     }
     fn reset_zoom(&self, _profile: u64, _host: &str, _cx: &mut App) {}
+    fn cookie_notices_hidden(&self) -> Option<bool> {
+        None
+    }
+    fn set_cookie_notices_hidden(&self, _on: bool) {}
+    fn ad_filters(&self) -> Vec<ListedSite> {
+        Vec::new()
+    }
+    fn remove_ad_filter(&self, _line: &str) {}
+    fn restore_pinned_urls(&self) -> Option<bool> {
+        None
+    }
+    fn set_restore_pinned_urls(&self, _on: bool) {}
 }
 
 pub fn room_to_open(asked: Option<SettingsRoom>, kept: Option<SettingsRoom>) -> SettingsRoom {
@@ -227,12 +240,14 @@ pub struct LiveAgents {
     pub threads: bool,
     pub other_apps: bool,
     pub your_tabs: bool,
+    pub page_tools: bool,
     pub notify: Nudge,
     pub providers: Vec<Provider>,
     pub models: Vec<ModelChoice>,
     pub chosen_model: Option<Arc<str>>,
     pub activity: Vec<ActivityEntry>,
     pub grants: Vec<SiteGrant>,
+    pub hooks: Vec<HookRow>,
     pub others_start: Tier,
     pub starts: AppStarts,
 }
@@ -243,12 +258,14 @@ impl Default for LiveAgents {
             threads: true,
             other_apps: false,
             your_tabs: true,
+            page_tools: true,
             notify: Nudge::Away,
             providers: Vec::new(),
             models: Vec::new(),
             chosen_model: None,
             activity: Vec::new(),
             grants: Vec::new(),
+            hooks: Vec::new(),
             others_start: Tier::default(),
             starts: AppStarts::default(),
         }
@@ -261,6 +278,10 @@ pub struct LiveProfile {
     pub save_passwords: bool,
     pub save_addresses: bool,
     pub save_payments: bool,
+    pub saved_logins: bool,
+    pub sign_in_one_password: bool,
+    pub sign_in_bitwarden: bool,
+    pub bitwarden_unlock: Option<bool>,
     pub blocked: Vec<Arc<str>>,
     pub sensitive: Vec<Arc<str>>,
     pub lists: SiteLists,
@@ -288,9 +309,11 @@ pub struct Live {
     pub ask_where_to_save: bool,
     pub archive_after: f64,
     pub unload_idle_tabs: bool,
+    pub restore_pinned_urls: Option<bool>,
     pub page_zoom: f64,
     pub warn_moving_profiles: bool,
     pub ad_blocking: bool,
+    pub hide_cookie_notices: Option<bool>,
     pub clean_links: bool,
     pub notification_prompts: bool,
     pub link_previews: bool,
@@ -324,9 +347,11 @@ impl Default for Live {
             ask_where_to_save: prefs.ask_where_to_save,
             archive_after: 12. * 3600.,
             unload_idle_tabs: prefs.unload_idle_tabs,
+            restore_pinned_urls: prefs.restore_pinned_urls,
             page_zoom: 1.,
             warn_moving_profiles: prefs.ask_before_profile_move,
             ad_blocking: prefs.shield,
+            hide_cookie_notices: prefs.hide_cookie_notices,
             clean_links: prefs.clean_links,
             notification_prompts: prefs.site_notifications,
             link_previews: prefs.link_peek,
@@ -433,6 +458,23 @@ pub fn activity_entry(activity: &agents::Activity, name: &str, now: SystemTime) 
     }
 }
 
+pub fn hook_row(hook: &agents::hooks::Hook, now: SystemTime) -> HookRow {
+    use agents::hooks::Last;
+    let ago = |at| agents::ago(at, now).to_lowercase();
+    let status = match (&hook.last, hook.running) {
+        (_, 1..) => "Running…".to_string(),
+        (None, _) => NOT_RUN.to_string(),
+        (Some(Last::Ran(at)), _) => format!("Last ran {}", ago(*at)),
+        (Some(Last::Failed(at, why)), _) => format!("Failed {}: {why}", ago(*at)),
+    };
+    HookRow {
+        id: hook.id,
+        event: hook.event,
+        command: hook.command.as_str().into(),
+        status: status.into(),
+    }
+}
+
 pub fn build_settings_snapshot(live: &Live) -> SettingsState {
     let spaces = (live.spaces.iter())
         .map(|space| SpaceSummary {
@@ -447,7 +489,10 @@ pub fn build_settings_snapshot(live: &Live) -> SettingsState {
             name: profile.name.clone(),
             prefs: ProfilePrefs {
                 save_passwords: profile.save_passwords,
-                agent_autofill: false,
+                agent_autofill: profile.saved_logins,
+                sign_in_one_password: profile.sign_in_one_password,
+                sign_in_bitwarden: profile.sign_in_bitwarden,
+                bitwarden_unlock: profile.bitwarden_unlock,
                 save_addresses: profile.save_addresses,
                 save_payments: profile.save_payments,
                 blocked: profile.blocked.clone(),
@@ -478,9 +523,11 @@ pub fn build_settings_snapshot(live: &Live) -> SettingsState {
         ask_where_to_save: live.ask_where_to_save,
         archive_after: archive_choice(live.archive_after),
         unload_idle_tabs: live.unload_idle_tabs,
+        restore_pinned_urls: live.restore_pinned_urls,
         page_zoom: nearest(&ZOOM_FACTORS, live.page_zoom),
         ask_before_profile_move: live.warn_moving_profiles,
         shield: live.ad_blocking,
+        hide_cookie_notices: live.hide_cookie_notices,
         clean_links: live.clean_links,
         site_notifications: live.notification_prompts,
         webrtc_public_interface_only: true,
@@ -501,6 +548,7 @@ pub fn build_settings_snapshot(live: &Live) -> SettingsState {
         default_model,
         effort: ui2.effort,
         see_tabs: agents.your_tabs,
+        page_tools: agents.page_tools,
         notify: notify_choice(agents.notify),
         private_threads: ui2.private_threads,
         sidebar: ui2.sidebar,
@@ -521,6 +569,7 @@ pub fn build_settings_snapshot(live: &Live) -> SettingsState {
     state.providers = agents.providers.clone();
     state.models = agents.models.clone();
     state.grants = agents.grants.clone();
+    state.hooks = agents.hooks.clone();
     state.activity = agents.activity.clone();
     state.is_default = live.is_default;
     state.account = live.account.signed_in();
@@ -541,6 +590,7 @@ pub fn carry(state: &mut SettingsState, fresh: SettingsState) {
     state.providers = fresh.providers;
     state.models = fresh.models;
     state.grants = fresh.grants;
+    state.hooks = fresh.hooks;
     state.activity = fresh.activity;
     state.is_default = fresh.is_default;
     state.account = fresh.account;
@@ -554,8 +604,10 @@ pub enum CoreSwitch {
     WarnBeforeQuitting,
     AskWhereToSave,
     UnloadIdleTabs,
+    RestorePinnedUrls,
     WarnMovingProfiles,
     AdBlocking,
+    HideCookieNotices,
     NotificationPrompts,
     LinkPreviews,
 }
@@ -578,18 +630,43 @@ pub enum AgentEdit {
     Threads(bool),
     OtherApps(bool),
     YourTabs(bool),
+    PageTools(bool),
     Notify(Nudge),
     Model(Cli, Arc<str>),
     OthersStart(Tier),
     StartsAt(Client, Tier),
-    Revoke { agent: Arc<str>, site: Arc<str> },
-    Fence { profile: Arc<str>, site: Arc<str> },
-    Unfence { profile: Arc<str>, site: Arc<str> },
-    Unmark { profile: Arc<str>, site: Arc<str> },
+    Revoke {
+        agent: Arc<str>,
+        site: Arc<str>,
+    },
+    Fence {
+        profile: Arc<str>,
+        site: Arc<str>,
+    },
+    Unfence {
+        profile: Arc<str>,
+        site: Arc<str>,
+    },
+    Unmark {
+        profile: Arc<str>,
+        site: Arc<str>,
+    },
+    AddHook(agents::hooks::HookEvent, Arc<str>),
+    RemoveHook(u64),
+    SavedLogins {
+        profile: Arc<str>,
+        on: bool,
+    },
+    SignInVault {
+        profile: Arc<str>,
+        vault: Vault,
+        on: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
+    BitwardenUnlock(Arc<str>, Secret),
     Core(CoreSwitch, bool),
     ArchiveAfter(f64),
     PageZoom(f64),
@@ -659,6 +736,18 @@ fn profile_switch(state: &SettingsState, profile: &Arc<str>, pref: Pref) -> Effe
         Pref::SavePasswords => (Saving::Passwords, prefs.save_passwords),
         Pref::SaveAddresses => (Saving::Addresses, prefs.save_addresses),
         Pref::SavePayments => (Saving::Payments, prefs.save_payments),
+        Pref::AgentAutofill => {
+            let (profile, on) = (profile.clone(), prefs.agent_autofill);
+            return Effect::Agents(AgentEdit::SavedLogins { profile, on });
+        }
+        Pref::SignInOnePassword | Pref::SignInBitwarden => {
+            let (vault, on) = match pref {
+                Pref::SignInOnePassword => (Vault::OnePassword, prefs.sign_in_one_password),
+                _ => (Vault::Bitwarden, prefs.sign_in_bitwarden),
+            };
+            let profile = profile.clone();
+            return Effect::Agents(AgentEdit::SignInVault { profile, vault, on });
+        }
         _ => return Effect::Kept(pref),
     };
     Effect::Saving(profile.clone(), saving, on)
@@ -684,10 +773,18 @@ fn pref_effect(pref: Pref, state: &SettingsState) -> Effect {
         Pref::AskBeforeQuitting => core(CoreSwitch::WarnBeforeQuitting, p.ask_before_quitting),
         Pref::AskWhereToSave => core(CoreSwitch::AskWhereToSave, p.ask_where_to_save),
         Pref::UnloadIdleTabs => core(CoreSwitch::UnloadIdleTabs, p.unload_idle_tabs),
+        Pref::RestorePinnedUrls => match p.restore_pinned_urls {
+            Some(on) => core(CoreSwitch::RestorePinnedUrls, on),
+            None => Effect::Kept(pref),
+        },
         Pref::AskBeforeProfileMove => {
             core(CoreSwitch::WarnMovingProfiles, p.ask_before_profile_move)
         }
         Pref::Shield => core(CoreSwitch::AdBlocking, p.shield),
+        Pref::HideCookieNotices => match p.hide_cookie_notices {
+            Some(on) => core(CoreSwitch::HideCookieNotices, on),
+            None => Effect::Kept(pref),
+        },
         Pref::SiteNotifications => core(CoreSwitch::NotificationPrompts, p.site_notifications),
         Pref::LinkPeek => core(CoreSwitch::LinkPreviews, p.link_peek),
         Pref::Startup => core(CoreSwitch::RestoreWindows, p.startup == Startup::Restore),
@@ -723,6 +820,7 @@ fn pref_effect(pref: Pref, state: &SettingsState) -> Effect {
             }
         }
         Pref::SeeTabs => Effect::Agents(AgentEdit::YourTabs(p.see_tabs)),
+        Pref::PageTools => Effect::Agents(AgentEdit::PageTools(p.page_tools)),
         Pref::NotifyMe => Effect::Agents(AgentEdit::Notify(nudge(p.notify))),
         Pref::DefaultModel => model_effect(state),
         Pref::AutoUpdate => Effect::AutomaticUpdates(p.auto_update),
@@ -805,6 +903,13 @@ pub fn route(action: SettingsAction) -> Effect {
                 Effect::Ungrant(profile.clone(), *list, key.clone())
             }
             Change::LinkRules => Effect::LinkRules(state.link_rules.clone()),
+            Change::AddHook { event, command } => {
+                Effect::Agents(AgentEdit::AddHook(*event, command.clone()))
+            }
+            Change::RemoveHook(id) => Effect::Agents(AgentEdit::RemoveHook(*id)),
+            Change::BitwardenUnlock { profile, password } => {
+                Effect::BitwardenUnlock(profile.clone(), password.clone())
+            }
         },
         SettingsAction::Request(request) => match request {
             Request::Pref(pref) => request_effect(*pref),
@@ -927,6 +1032,7 @@ fn site_lists(services: &Services, profile: u64) -> SiteLists {
             false => Vec::new(),
         },
         zoom: zoomed_sites(&services.app.zoomed_sites(profile)),
+        filters: services.app.ad_filters(),
     }
 }
 
@@ -943,7 +1049,43 @@ fn ungrant(services: &Services, profile: &str, list: SiteList, key: &str, cx: &m
         SiteList::Zoom => services.app.reset_zoom(id, key, cx),
         SiteList::DeveloperMode => _ = bc_safe::developer_mode_turn_off_site(id, key),
         SiteList::SystemEngine => _ = bc_safe::system_engine_use_site(id, key, false),
+        SiteList::Filters => services.app.remove_ad_filter(key),
     }
+}
+
+fn save_bitwarden_unlock(profile: &str, password: &Secret, cx: &App) {
+    let folder = agents::global(cx).and_then(|agents| agents.read(cx).folder_named(profile));
+    if let Some(folder) = folder
+        && !crate::vault_unlock::save(Vault::Bitwarden, &folder, password.as_str())
+    {
+        log!("couldn't keep the Bitwarden master password in the Keychain");
+    }
+}
+
+fn saved_logins_for(profile: &str, cx: &App) -> bool {
+    let Some(agents) = agents::global(cx) else {
+        return false;
+    };
+    let agents = agents.read(cx);
+    (agents.folder_named(profile)).is_some_and(|folder| agents.saved_logins(&folder))
+}
+
+fn sign_in_vaults_for(profile: &str, cx: &App) -> (bool, bool, Option<bool>) {
+    let Some(agents) = agents::global(cx) else {
+        return (false, false, None);
+    };
+    let agents = agents.read(cx);
+    let Some(folder) = agents.folder_named(profile) else {
+        return (false, false, None);
+    };
+    let bitwarden = agents.sign_in_vault(&folder, Vault::Bitwarden);
+    let kept = (crate::vault_unlock::kept_here())
+        .then(|| bitwarden && crate::vault_unlock::saved(Vault::Bitwarden, &folder));
+    (
+        agents.sign_in_vault(&folder, Vault::OnePassword),
+        bitwarden,
+        kept,
+    )
 }
 
 fn listed_for(profile: &str, cx: &App) -> (Vec<Arc<str>>, Vec<Arc<str>>) {
@@ -960,6 +1102,26 @@ fn listed_for(profile: &str, cx: &App) -> (Vec<Arc<str>>, Vec<Arc<str>>) {
         shown(agents.fenced(folder)),
         shown(&agents.sensitive_sites(folder)),
     )
+}
+
+fn account_provider(agents: &Agents, wire: &'static dyn agents::model::Wire) -> Provider {
+    use agents::accounts::Row;
+    let maker = agents::provider::maker_of(wire.maker());
+    let (connected, busy, status): (bool, bool, Arc<str>) = match agents.account_row(wire.id()) {
+        Row::SignedIn => (true, false, "".into()),
+        Row::SigningIn => (false, true, "Signing in…".into()),
+        Row::Failed(said) => (false, false, said.into()),
+        Row::Idle => (false, false, "".into()),
+    };
+    Provider {
+        name: wire.name().into(),
+        connected,
+        busy,
+        status,
+        by: maker.map(|(name, ..)| name),
+        glyph: maker.map(|(_, mark, size)| (mark, size)),
+        signs_in: wire.sign_in().map(|oauth| oauth.words),
+    }
 }
 
 fn live_agents(cx: &App) -> LiveAgents {
@@ -985,9 +1147,18 @@ fn live_agents(cx: &App) -> LiveAgents {
                 connected: connected(cli),
                 busy,
                 status,
+                ..Provider::default()
             }
         })
+        .chain(agents::accounts::offered().map(|wire| account_provider(&agents, wire)))
         .collect();
+    let account_models = (agents.loop_accounts().iter()).flat_map(|account| {
+        (account.models.iter()).map(|model| ModelChoice {
+            provider: account.maker.as_ref().into(),
+            id: model.id.as_str().into(),
+            label: plain(&model.name),
+        })
+    });
     let models = (Cli::ALL.into_iter().filter(|cli| connected(*cli)))
         .flat_map(|cli| {
             (agents.task_listing(cli).listed.into_iter()).map(move |(id, label)| ModelChoice {
@@ -996,6 +1167,7 @@ fn live_agents(cx: &App) -> LiveAgents {
                 label: plain(&label),
             })
         })
+        .chain(account_models)
         .collect();
     let chosen_model = (Cli::ALL.into_iter())
         .find(|cli| connected(*cli))
@@ -1014,6 +1186,9 @@ fn live_agents(cx: &App) -> LiveAgents {
             never: !may,
         })
         .collect();
+    let hooks = (agents.hooks().iter())
+        .map(|hook| hook_row(hook, now))
+        .collect();
     let start = |client: Client| {
         (agents.is_connected(client) || agents.is_stale(client)).then(|| agents.starts_at(client))
     };
@@ -1027,12 +1202,14 @@ fn live_agents(cx: &App) -> LiveAgents {
         threads: agents.threads(),
         other_apps: agents.other_apps(),
         your_tabs: agents.your_tabs(),
+        page_tools: agents.page_tools(),
         notify: agents.notify(),
         providers,
         models,
         chosen_model,
         activity,
         grants,
+        hooks,
         others_start: agents.others_start(),
         starts,
     }
@@ -1072,9 +1249,11 @@ pub fn gather(services: &Services, cx: &App) -> Live {
         ask_where_to_save: bc_safe::ask_where_to_save(),
         archive_after: bc_safe::archive_after(),
         unload_idle_tabs: bc_safe::unload_idle_tabs(),
+        restore_pinned_urls: services.app.restore_pinned_urls(),
         page_zoom: bc_safe::page_zoom(),
         warn_moving_profiles: bc_safe::warn_moving_profiles(),
         ad_blocking: bc_safe::ad_blocking(),
+        hide_cookie_notices: services.app.cookie_notices_hidden(),
         clean_links: app.switch(AppSwitch::CleanLinks, cx),
         notification_prompts: bc_safe::notification_prompts(),
         link_previews: bc_safe::link_previews(),
@@ -1092,6 +1271,9 @@ pub fn gather(services: &Services, cx: &App) -> Live {
         profiles: (profiles.into_iter())
             .map(|(id, name)| {
                 let (blocked, sensitive) = listed_for(&name, cx);
+                let saved_logins = saved_logins_for(&name, cx);
+                let (sign_in_one_password, sign_in_bitwarden, bitwarden_unlock) =
+                    sign_in_vaults_for(&name, cx);
                 LiveProfile {
                     name: name.into(),
                     blocked,
@@ -1100,6 +1282,10 @@ pub fn gather(services: &Services, cx: &App) -> Live {
                     save_passwords: offers_to_save(id, Saving::Passwords),
                     save_addresses: offers_to_save(id, Saving::Addresses),
                     save_payments: offers_to_save(id, Saving::Payments),
+                    saved_logins,
+                    sign_in_one_password,
+                    sign_in_bitwarden,
+                    bitwarden_unlock,
                 }
             })
             .collect(),
@@ -1115,8 +1301,10 @@ fn set_core(switch: CoreSwitch, on: bool) {
         CoreSwitch::WarnBeforeQuitting => bc_safe::set_warn_before_quitting(on),
         CoreSwitch::AskWhereToSave => bc_safe::set_ask_where_to_save(on),
         CoreSwitch::UnloadIdleTabs => bc_safe::set_unload_idle_tabs(on),
+        CoreSwitch::RestorePinnedUrls => {}
         CoreSwitch::WarnMovingProfiles => bc_safe::set_warn_moving_profiles(on),
         CoreSwitch::AdBlocking => bc_safe::set_ad_blocking(on),
+        CoreSwitch::HideCookieNotices => {}
         CoreSwitch::NotificationPrompts => bc_safe::set_notification_prompts(on),
         CoreSwitch::LinkPreviews => bc_safe::set_link_previews(on),
     }
@@ -1130,11 +1318,14 @@ fn edit_agents(edit: AgentEdit, cx: &mut App) {
         AgentEdit::Threads(on) => agents.set_threads(on, cx),
         AgentEdit::OtherApps(on) => agents.set_other_apps(on, cx),
         AgentEdit::YourTabs(on) => agents.set_your_tabs(on, cx),
+        AgentEdit::PageTools(on) => agents.set_page_tools(on, cx),
         AgentEdit::Notify(nudge) => agents.set_notify(nudge, cx),
         AgentEdit::Model(cli, id) => agents.set_task_model(cli, &id, cx),
         AgentEdit::OthersStart(tier) => agents.set_others_start(tier, cx),
         AgentEdit::StartsAt(client, tier) => agents.set_starts_at(client, tier, cx),
         AgentEdit::Revoke { agent, site } => agents.revoke(&agent, Some(&site), cx),
+        AgentEdit::AddHook(event, command) => _ = agents.add_hook(event, &command, cx),
+        AgentEdit::RemoveHook(id) => agents.remove_hook(id, cx),
         AgentEdit::Fence { profile, site } => {
             if let Some(folder) = agents.folder_named(&profile) {
                 agents.fence(&folder, &site, cx);
@@ -1148,6 +1339,16 @@ fn edit_agents(edit: AgentEdit, cx: &mut App) {
         AgentEdit::Unmark { profile, site } => {
             if let Some(folder) = agents.folder_named(&profile) {
                 agents.mark_sensitive(&folder, &site, false, cx);
+            }
+        }
+        AgentEdit::SavedLogins { profile, on } => {
+            if let Some(folder) = agents.folder_named(&profile) {
+                agents.set_saved_logins(&folder, on, cx);
+            }
+        }
+        AgentEdit::SignInVault { profile, vault, on } => {
+            if let Some(folder) = agents.folder_named(&profile) {
+                agents.set_sign_in_vault(&folder, vault, on, cx);
             }
         }
     });
@@ -1169,6 +1370,10 @@ pub fn apply_settings_action(action: SettingsAction, services: &Services, cx: &m
 
 fn run(effect: Effect, services: &Services, cx: &mut App) {
     match effect {
+        Effect::Core(CoreSwitch::HideCookieNotices, on) => {
+            services.app.set_cookie_notices_hidden(on)
+        }
+        Effect::Core(CoreSwitch::RestorePinnedUrls, on) => services.app.set_restore_pinned_urls(on),
         Effect::Core(switch, on) => set_core(switch, on),
         Effect::ArchiveAfter(seconds) => bc_safe::set_archive_after(seconds),
         Effect::PageZoom(factor) => bc_safe::set_page_zoom(factor),
@@ -1201,6 +1406,9 @@ fn run(effect: Effect, services: &Services, cx: &mut App) {
         Effect::App(which, on) => services.app.set_switch(which, on, cx),
         Effect::Ui2(prefs) => save_ui2_prefs(prefs, cx),
         Effect::Agents(edit) => edit_agents(edit, cx),
+        Effect::BitwardenUnlock(profile, password) => {
+            save_bitwarden_unlock(&profile, &password, cx)
+        }
         Effect::AutomaticUpdates(on) => updates::set_automatic(on, cx),
         Effect::Follow(track) => updates::follow(track, cx),
         Effect::CheckForUpdates => updates::act(Action::Check, cx),
@@ -1298,6 +1506,13 @@ fn connect(provider: Option<Arc<str>>, cx: &mut App) {
     let Some(agents) = agents::global(cx) else {
         return;
     };
+    let account = (agents::accounts::offered()).find(|wire| match &provider {
+        Some(name) => wire.name() == &**name,
+        None => false,
+    });
+    if let Some(wire) = account {
+        return connect_account(wire, cx);
+    }
     let disconnect = agents.update(cx, |agents, cx| {
         use woven_agents::sign_in::Row;
         let signed_in = |cli: &Cli| agents.found(*cli) == woven_agents::ready::Ready::SignedIn;
@@ -1333,6 +1548,33 @@ fn connect(provider: Option<Arc<str>>, cx: &mut App) {
             }),
             cx,
         );
+    }
+}
+
+fn connect_account(wire: &'static dyn agents::model::Wire, cx: &mut App) {
+    use agents::accounts::Row;
+    let Some(agents) = agents::global(cx) else {
+        return;
+    };
+    let row = agents.read(cx).account_row(wire.id());
+    match row {
+        Row::SigningIn => agents.update(cx, |agents, _| agents.cancel_account_sign_in(wire.id())),
+        Row::SignedIn => dialog::ask_returning(
+            None,
+            format!("Sign out of {}?", wire.name()),
+            "Agent threads using this account will stop until you sign in again.".into(),
+            "Sign Out",
+            Return::Action,
+            Box::new(move |cx| {
+                if let Some(agents) = agents::global(cx) {
+                    agents.update(cx, |agents, cx| agents.sign_out_account(wire.id(), cx));
+                }
+            }),
+            cx,
+        ),
+        Row::Idle | Row::Failed(_) => {
+            agents.update(cx, |agents, cx| agents.sign_in_account(wire.id(), cx))
+        }
     }
 }
 

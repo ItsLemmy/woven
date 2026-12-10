@@ -25,6 +25,7 @@
 #include "base/scoped_observation.h"
 #include "base/task/single_thread_task_runner.h"
 #include "browser_core/alt_tap_rule.h"
+#include "browser_core/app_scale.h"
 #include "browser_core/dialog_keys.h"
 #include "browser_core/host.h"
 #include "browser_core/page_edge_strips.h"
@@ -480,7 +481,10 @@ class EdgeStrips : public ui::HWNDMessageFilter {
     GetClientRect(root, &client);
     const double strip =
         kPageEdgeStrip * GetDpiForWindow(root) / static_cast<double>(USER_DEFAULT_SCREEN_DPI);
-    if (InPageEdgeStrip(at.x, client.right, strip, EdgeSides::kBoth)) {
+    const bool resizable =
+        (GetWindowLongPtrW(root, GWL_STYLE) & WS_CAPTION) && !IsZoomed(root);
+    if (InPageEdgeStrip(at.x, client.right, strip, EdgeSides::kBoth) ||
+        InPageTopEdgeStrip(at.y, strip, resizable)) {
       *result = HTTRANSPARENT;
       return true;
     }
@@ -1212,6 +1216,13 @@ views::Widget* PageDialog(views::Widget* widget) {
     }
   }
   return nullptr;
+}
+
+double PointsPerDip(views::Widget* widget) {
+  WindowViews* views = widget ? ViewsOf(widget) : nullptr;
+  return views ? browser_core::PointsPerDip(
+                     widget->GetNativeView()->GetHost()->device_scale_factor(), views->UIScale())
+               : 1;
 }
 
 std::optional<gfx::Rect> DialogFrame(views::Widget* widget) {

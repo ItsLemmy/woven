@@ -195,10 +195,12 @@ TEST(PinnedUrl, RewritingAUrlFromItsOwnSpecKeepsItHome) {
 }
 
 
-sessions::SerializedNavigationEntry Entry(const char* url, const char* title) {
+sessions::SerializedNavigationEntry Entry(const char* url,
+                                          const char* title,
+                                          const char* requested = nullptr) {
   sessions::SerializedNavigationEntry entry;
   entry.set_virtual_url(GURL(url));
-  entry.set_original_request_url(GURL(url));
+  entry.set_original_request_url(GURL(requested ? requested : url));
   entry.set_title(base::UTF8ToUTF16(title));
   return entry;
 }
@@ -241,6 +243,94 @@ TEST(PinnedUrl, NothingToToResetToOrFromIsLeftAlone) {
   std::vector<sessions::SerializedNavigationEntry> none;
   int zero = 0;
   EXPECT_FALSE(ResetToPinnedUrl(none, zero, GURL(kPinned)));
+}
+
+TEST(PinnedUrl, AwayAtLaunchComesHomeWithItsHomeTitleAndTheAwayPageOneStepBack) {
+  std::vector<sessions::SerializedNavigationEntry> history = {
+      Entry(kPinned, "Mail"), Entry(kElsewhere, "News")};
+  int current = 1;
+  EXPECT_TRUE(HomeAtLaunch(true, history, current, GURL(kPinned)));
+  ASSERT_EQ(history.size(), 3u);
+  EXPECT_EQ(current, 2);
+  EXPECT_EQ(history[1].virtual_url(), GURL(kElsewhere));
+  EXPECT_EQ(history[2].virtual_url(), GURL(kPinned));
+  EXPECT_EQ(history[2].original_request_url(), GURL(kPinned));
+  EXPECT_EQ(history[2].index(), 2);
+  EXPECT_EQ(history[2].title(), u"Mail");
+}
+
+TEST(PinnedUrl, AwayAtLaunchTakesTheTitleOfTheHomePageItRedirected) {
+  std::vector<sessions::SerializedNavigationEntry> history = {
+      Entry(kLanded, "Inbox", kPinned), Entry(kElsewhere, "News")};
+  int current = 1;
+  EXPECT_TRUE(HomeAtLaunch(true, history, current, GURL(kPinned)));
+  EXPECT_EQ(history[current].title(), u"Inbox");
+}
+
+TEST(PinnedUrl, AwayAtLaunchWithNoHomeInItsHistoryComesHomeUntitled) {
+  std::vector<sessions::SerializedNavigationEntry> history = {
+      Entry(kSignIn, "Sign in", kSignIn), Entry(kElsewhere, "News")};
+  int current = 1;
+  EXPECT_TRUE(HomeAtLaunch(true, history, current, GURL(kPinned)));
+  ASSERT_EQ(history.size(), 3u);
+  EXPECT_EQ(current, 2);
+  EXPECT_EQ(history[2].virtual_url(), GURL(kPinned));
+  EXPECT_TRUE(history[2].title().empty());
+}
+
+TEST(PinnedUrl, HomeEntriesAheadOfTheCurrentOneGiveNoTitle) {
+  std::vector<sessions::SerializedNavigationEntry> history = {
+      Entry(kElsewhere, "News"), Entry(kPinned, "Mail")};
+  int current = 0;
+  EXPECT_TRUE(HomeAtLaunch(true, history, current, GURL(kPinned)));
+  ASSERT_EQ(history.size(), 2u);
+  EXPECT_EQ(current, 1);
+  EXPECT_TRUE(history[1].title().empty());
+}
+
+TEST(PinnedUrl, WithTheSettingOffALaunchLeavesAnAwayTabWhereItWas) {
+  std::vector<sessions::SerializedNavigationEntry> history = {
+      Entry(kPinned, "Mail"), Entry(kElsewhere, "News")};
+  int current = 1;
+  EXPECT_FALSE(HomeAtLaunch(false, history, current, GURL(kPinned)));
+  EXPECT_EQ(history.size(), 2u);
+  EXPECT_EQ(current, 1);
+  EXPECT_EQ(history[1].virtual_url(), GURL(kElsewhere));
+}
+
+TEST(PinnedUrl, ATabAlreadyHomeAtLaunchIsLeftAlone) {
+  std::vector<sessions::SerializedNavigationEntry> history = {
+      Entry(kElsewhere, "News"), Entry(kLanded, "Inbox", kPinned)};
+  int current = 1;
+  EXPECT_FALSE(HomeAtLaunch(true, history, current, GURL(kPinned)));
+  EXPECT_EQ(history.size(), 2u);
+  EXPECT_EQ(current, 1);
+}
+
+TEST(PinnedUrl, NothingToComeHomeToOrFromIsLeftAloneAtLaunch) {
+  std::vector<sessions::SerializedNavigationEntry> history = {Entry(kElsewhere, "News")};
+  int current = 0;
+  EXPECT_FALSE(HomeAtLaunch(true, history, current, GURL()));
+  int outside = 3;
+  EXPECT_FALSE(HomeAtLaunch(true, history, outside, GURL(kPinned)));
+  std::vector<sessions::SerializedNavigationEntry> none;
+  int zero = 0;
+  EXPECT_FALSE(HomeAtLaunch(true, none, zero, GURL(kPinned)));
+  EXPECT_EQ(history.size(), 1u);
+}
+
+TEST(PinnedUrl, RepointingDropsTheForwardHistoryAndRetitlesAnEntryAlreadyThere) {
+  std::vector<sessions::SerializedNavigationEntry> history = {
+      Entry(kPinned, "Mail"), Entry(kElsewhere, "News"), Entry(kSignIn, "Sign in")};
+  int current = 1;
+  EXPECT_TRUE(RepointHistory(history, current, GURL(kElsewhere), u"Latest"));
+  EXPECT_EQ(history.size(), 3u);
+  EXPECT_EQ(history[1].title(), u"Latest");
+  EXPECT_TRUE(RepointHistory(history, current, GURL(kPinned), u"Mail"));
+  ASSERT_EQ(history.size(), 3u);
+  EXPECT_EQ(current, 2);
+  EXPECT_EQ(history[2].virtual_url(), GURL(kPinned));
+  EXPECT_FALSE(RepointHistory(history, current, GURL(), u""));
 }
 
 }

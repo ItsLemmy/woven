@@ -583,7 +583,7 @@ fn composer() -> ComposerState {
     ComposerState::new(
         vec![
             model("claude", "claude-opus-5-5", "Opus 5.5"),
-            model("codex", "gpt-6", "GPT-6"),
+            model("agy", "gemini-4-neon", "Gemini 4 Neon"),
         ],
         Composer::default(),
     )
