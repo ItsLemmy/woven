@@ -101,6 +101,11 @@ if [ "$(uname)" = Linux ]; then
     done
   }
   settings_typing "⌘, opened Settings with something typed" '"text":""' '"composing":false'
+  for _ in $(seq 50); do
+    logged '"key_window":"settings"' && break
+    sleep 0.1
+    send state
+  done
   logged '"key_window":"settings"' || fail "⌘, didn't give Settings the keyboard: $(since | grep '^browser: ui2 state' | tail -1)"
   send ime on
   send type zoom

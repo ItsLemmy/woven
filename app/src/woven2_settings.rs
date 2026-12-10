@@ -68,6 +68,12 @@ pub trait AppHost {
     fn switch(&self, which: AppSwitch, cx: &App) -> bool;
     fn set_switch(&self, which: AppSwitch, on: bool, cx: &mut App);
     fn appearance_changed(&self, cx: &mut App);
+    fn set_daily_count(&self, on: bool, _cx: &mut App) {
+        let dir = profile_dir();
+        if let Err(error) = daily_count::answer(std::path::Path::new(&dir), on) {
+            log!("couldn't keep the daily count answer: {error}");
+        }
+    }
     fn open_tab(&self, url: &'static str, cx: &mut App);
     fn choose_downloads(&self, cx: &mut App);
     fn run(&self, command: Command, cx: &mut App);
@@ -1397,12 +1403,7 @@ fn run(effect: Effect, services: &Services, cx: &mut App) {
             }
         }
         Effect::Telemetry(Telemetry::CrashReports, on) => bc_safe::set_send_crash_reports(on),
-        Effect::Telemetry(Telemetry::DailyCount, on) => {
-            let dir = profile_dir();
-            if let Err(error) = daily_count::answer(std::path::Path::new(&dir), on) {
-                log!("couldn't keep the daily count answer: {error}");
-            }
-        }
+        Effect::Telemetry(Telemetry::DailyCount, on) => services.app.set_daily_count(on, cx),
         Effect::App(which, on) => services.app.set_switch(which, on, cx),
         Effect::Ui2(prefs) => save_ui2_prefs(prefs, cx),
         Effect::Agents(edit) => edit_agents(edit, cx),

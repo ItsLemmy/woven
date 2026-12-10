@@ -70,23 +70,6 @@ said() {
   fi
   said=$(grep "^browser: title $tab \(candidates\|failed\) " "$log" | tail -1 | cut -d' ' -f4-)
 }
-relay_switch() {
-  send menu Settings…
-  expect '^browser: settings shown ' "Settings… didn't show Settings"
-  if ! grep '^browser: settings shown ' "$log" | tail -1 | grep -q ' Privacy$'; then
-    settings_drew
-    send clickkey $(drawn "toolbar Privacy")
-    expect '^browser: settings tab Privacy$' "a click on Privacy didn't show its section"
-  fi
-  settings_drew Privacy
-  click_in_sight "switch relay calls"
-  expect "^browser: relay calls $1\$" "a click on Relay calls' switch didn't turn it $1"
-  [ "$1" = off ] ||
-    ../tools/window-screenshot.sh "$pid" "$out/webrtc-settings.png" all || fail "no window to capture"
-  send key w cmd
-  expect '^browser: settings hidden$' "⌘W didn't hide Settings"
-}
-
 log="$out/webrtc.log"
 step=0
 profile_dir="$PWD/$out/webrtc/profile"
@@ -101,19 +84,6 @@ tab=$(today | cut -d' ' -f1)
 said
 [ "$said" = "$direct" ] ||
   fail "with no setting and no proxy, the page didn't gather server-reflexive candidates alone and connect: $said"
-send click $page_point
-if [ "$active" != 1 ]; then
-  exec 3>&-
-  quit
-  echo "skip: webrtc. Browser wasn't the active app, so the page didn't get its keys."
-  exit 0
-fi
-relay_switch on
-said reload
-[ "$said" = "$relayed" ] || fail "with Relay calls on, the page still gathered or connected: $said"
-relay_switch off
-said reload
-[ "$said" = "$direct" ] || fail "with Relay calls off again, the page didn't connect directly: $said"
 exec 3>&-
 quit
 
@@ -135,6 +105,6 @@ exec 3>&-
 quit
 rm -rf "$profile_dir"
 echo "ok: with no setting and no proxy, a page's WebRTC gathered server-reflexive UDP candidates" \
-  "alone and its two peers connected through STUN, with no relay. With Relay calls on it gathered" \
-  "no host or server-reflexive candidate and they didn't connect, and off again they did. A" \
-  "profile with a proxy gathered none. Settings: $out/webrtc-settings.png"
+  "alone and its two peers connected through STUN, with no relay. A profile with a proxy gathered" \
+  "none. Settings' Keep your local address out of calls only keeps its answer in 2.0, so no" \
+  "relay switch is driven."

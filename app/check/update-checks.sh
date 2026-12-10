@@ -51,9 +51,9 @@ update_checks_built() {
 
 update_checks_about() {
   send menu "About $product"
-  expect '^browser: settings \(shown\|tab\|drew\) About$' \
-    "About $product didn't show Settings' About tab"
-  drawn "update check" > /dev/null || fail "About's row had no Check for Updates"
+  expect '^browser: ui2 settings opened$' "About $product didn't open Settings"
+  settings_shows "About Woven" "About $product didn't show Settings' About room"
+  settings_offers checknow "About's row had no Check for Updates"
 }
 
 update_checks_check() {
@@ -66,10 +66,10 @@ update_checks_check() {
     exec 3> "$out/drive"
     await_load
     send menu "About $product"
-    expect '^browser: settings \(shown\|tab\|drew\) About$' \
-      "About $product didn't show Settings' About tab"
-    drawn "switch whats new" > /dev/null || fail "About didn't draw its rows"
-    grep -q '^browser: settings switch automatic update checks at ' "$log" &&
+    expect '^browser: ui2 settings opened$' "About $product didn't open Settings"
+    settings_shows "About Woven" "About $product didn't show Settings' About room"
+    settings_offers checknow "About didn't draw its rows"
+    ! since | grep -q '^browser: element [^ ]* settings-row-autoupdate ' ||
       fail "About on Linux has a switch for automatic update checks, which are Flathub's"
     ../tools/window-screenshot.sh "$pid" "$out/update-checks-linux.png" || fail "no window to capture"
     exec 3>&-
@@ -118,13 +118,10 @@ update_checks_check() {
 
   update_checks_launch 0 on
   update_checks_about
-  local at
-  at=$(drawn "switch automatic update checks") ||
-    fail "About has no Check for updates automatically"
+  settings_offers autoupdate "About has no Check for updates automatically"
   ../tools/window-screenshot.sh "$pid" "$out/update-checks-on.png" all || fail "no window to capture"
-  # shellcheck disable=SC2086
-  send clickkey $at
-  expect '^browser: automatic update checks off$' "the switch didn't turn automatic checks off"
+  settings_row autoupdate
+  expect '^browser: ui2 settings AutomaticUpdates(false)$' "the switch didn't turn automatic checks off"
   expect '^browser: update checks automatic off$' "the updater wasn't told checks are off"
   ../tools/window-screenshot.sh "$pid" "$out/update-checks-off.png" all || fail "no window to capture"
   exec 3>&-
@@ -146,8 +143,7 @@ update_checks_check() {
   grep -q '^browser: update check in ' "$log" &&
     fail "with automatic checks off, the updater scheduled a check: $(grep '^browser: update check in ' "$log")"
   update_checks_about
-  # shellcheck disable=SC2046
-  send clickkey $(drawn "update check")
+  settings_row checknow
   expect '^browser: update check asked$' "About's Check for Updates didn't ask the updater"
   for _ in $(seq 300); do
     [ "$(update_checks_asked)" -ge $((before + 1)) ] && break
@@ -157,11 +153,8 @@ update_checks_check() {
     fail "Check for Updates with automatic checks off asked the feed $(($(update_checks_asked) - before)) times, not once"
   ../tools/window-screenshot.sh "$pid" "$out/update-checks-asked.png" all ||
     fail "no window to capture"
-  at=$(drawn "switch automatic update checks") ||
-    fail "About has no Check for updates automatically"
-  # shellcheck disable=SC2086
-  send clickkey $at
-  expect '^browser: automatic update checks on$' "the switch didn't turn automatic checks on again"
+  settings_row autoupdate
+  expect '^browser: ui2 settings AutomaticUpdates(true)$' "the switch didn't turn automatic checks on again"
   expect '^browser: update checks automatic on$' "the updater wasn't told checks are on"
   for _ in $(seq 300); do
     logged '^browser: update check in [0-9]* s$' && break

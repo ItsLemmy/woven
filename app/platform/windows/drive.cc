@@ -37,6 +37,7 @@ bool browser_drive_commit(void* hwnd, const char* text);
 bool browser_drive_marked(void* hwnd, size_t* start, size_t* length);
 bool browser_drive_fingers(void* hwnd, float x, float y, float dx, float dy, int phase);
 int browser_drive_ui2(const char* line);
+bool browser_drive_probe_find(const char* id, void** view, double* x, double* y);
 void* host_drop_target(void* hwnd);
 void host_drive_drags(HRESULT (*drag)(IDataObject*, DWORD, DWORD*, POINT*));
 void host_drive_real_input(void);
@@ -1441,6 +1442,29 @@ HRESULT DriveDrag(IDataObject* data, DWORD, DWORD* effect, POINT* at) {
   return drag.held ? DRAGDROP_S_CANCEL : DRAGDROP_S_DROP;
 }
 
+long g_number = 0;
+
+void ProbedClick(const std::string& action, const std::string& id, int tries) {
+  void* view = nullptr;
+  double x = 0, y = 0;
+  if (browser_drive_probe_find(id.c_str(), &view, &x, &y)) {
+    const HWND hwnd = static_cast<HWND>(view);
+    const Target target = At(hwnd, OnScreen(hwnd, x, y));
+    fprintf(stderr, "browser: %s %s at %.0f %.0f\n", action.c_str(), id.c_str(), x, y);
+    AddClick(target, action == "rightclickid" ? MK_RBUTTON : MK_LBUTTON, 0, false);
+    return;
+  }
+  if (tries > 0) {
+    g_steps.push_front({[action, id, tries] { ProbedClick(action, id, tries - 1); }});
+    g_steps.push_front({[] {}, 20});
+    return;
+  }
+  fprintf(stderr, "browser: %s %s not painted\n", action.c_str(), id.c_str());
+  g_steps.clear();
+  fprintf(stderr, "browser: drive %ld: can't do that\n", g_number);
+  StepEvent(g_number, "step.refused");
+}
+
 bool Run(const std::string& line) {
   if (const int ui2 = browser_drive_ui2(line.c_str())) {
     return ui2 > 0;
@@ -1448,6 +1472,14 @@ bool Run(const std::string& line) {
   std::istringstream words(line);
   std::string action;
   words >> action;
+  if (action == "clickid" || action == "rightclickid") {
+    std::string id;
+    if (!(words >> id)) {
+      return false;
+    }
+    g_steps.push_back({[action, id] { ProbedClick(action, id, 100); }});
+    return true;
+  }
   const std::string rest =
       line.size() > action.size() ? line.substr(action.size() + 1) : std::string();
   const bool click = action == "click" || action == "clickkey";
@@ -2436,6 +2468,7 @@ void Next() {
     auto [number, line] = g_commands.front();
     g_commands.pop_front();
     g_running = true;
+    g_number = number;
     fprintf(stderr, "browser: drive %ld: %s\n", number, line.c_str());
     ui_drive_step(number);
     StepEvent(number, "step.begin", {"cmd", line.c_str()});

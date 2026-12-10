@@ -40,13 +40,10 @@ start_with_cdp 'data:text/html,<title>account check</title>' "$profile_dir" "" \
 await_load
 await 'browser: sync service disabled, not signed in$' ||
   fail "signed out, sync isn't disabled for want of an account"
-send menu Settings…
-expect '^browser: settings shown ' "Settings… didn't show Settings"
-send clickkey $(drawn "toolbar Sync & Import")
-expect '^browser: settings tab Sync & Import$' "a click on Sync & Import didn't show its tab"
-at=$(drawn "sync sign-in") || fail "Settings › Sync & Import didn't draw Sign In"
+settings_open syncaccount "Sync & Account"
+settings_offers account "Settings › Sync & Account didn't draw Sign In"
 ../tools/window-screenshot.sh "$(app_pid)" "$out/sync-signed-out.png" || fail "no window to capture"
-send clickkey $at
+settings_row account
 expect '^browser: account SigningIn None$' "Sign In didn't start signing in"
 await 'browser: sync sign-in loaded /authorize$' ||
   fail "the sign-in window didn't load the server's page"
@@ -243,10 +240,8 @@ case $devices in
 *) fail "the server knows the device as \"$devices\", not by its label" ;;
 esac
 
-send clickkey $(drawn "toolbar General")
-expect '^browser: settings tab General$' "a click on General didn't show its tab"
-send clickkey $(drawn "toolbar Sync & Import")
-expect '^browser: settings tab Sync & Import$' "a click on Sync & Import didn't show its tab again"
+settings_room general General "a click on General didn't show its room"
+settings_room syncaccount "Sync & Account" "a click on Sync & Account didn't show its room again"
 expect '^browser: sync activity synced None$' \
   "shown again after the Spaces reached the server, Sync & Import didn't say it had synced"
 ../tools/window-screenshot.sh "$pid" "$out/sync-status.png" || fail "no window to capture"

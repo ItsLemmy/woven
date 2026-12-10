@@ -761,12 +761,42 @@ settings_on_general() {
 # driven state to name room $2 there ($3: the failure's words).
 settings_room() {
   send clickid "settings-room-$1"
+  settings_shows "$2" "$3"
+}
+# Waits for the driven state to name Settings' room $1 ($2: the failure's words).
+settings_shows() {
   for _ in $(seq 50); do
     send state
-    logged "\"settings_room\":\"$2\"" && return 0
+    logged "\"settings_room\":\"$1\"" && return 0
     sleep 0.1
   done
-  fail "$3: $(since | grep '^browser: ui2 state' | tail -1)"
+  fail "$2: $(since | grep '^browser: ui2 state' | tail -1)"
+}
+# Opens Settings from the menu and shows its room $1 (a probe id's end, such as privacypasswords)
+# named $2.
+settings_open() {
+  send menu Settings…
+  settings_on_general "Settings… didn't show Settings"
+  [ "$1" = general ] || settings_room "$1" "$2" "a click on $2 didn't show its room"
+}
+# Waits for Settings' search to hold the text $1 ($2: the failure's words).
+settings_typed() {
+  for _ in $(seq 50); do
+    send state
+    logged '"settings_typing":{[^}]*"text":"'"$1"'"' && return 0
+    sleep 0.1
+  done
+  fail "$2: $(since | grep '^browser: ui2 state' | tail -1)"
+}
+# Clicks Settings' row for the pref named $1 in lower case, such as dailycounts: a switch's flips,
+# a button's presses.
+settings_row() {
+  send clickid "settings-row-$1"
+}
+# Waits for Settings to draw the row for the pref named $1 ($2: the failure's words).
+settings_offers() {
+  send elements
+  expect "^browser: element [^ ]* settings-row-$1 " "$2"
 }
 drawn() {
   for _ in $(seq 100); do
