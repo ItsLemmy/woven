@@ -36,9 +36,77 @@ engine_profile() {
 engine_profile_args() {
   local profile
   profile=$(engine_profile) || return 1
+  engine_component >/dev/null || return 1
   [ "$profile" = fast ] || return 0
   printf '%s\n' '# ENGINE_PROFILE=fast (engine/tree.sh)' is_official_build=false use_thin_lto=false \
     chrome_pgo_phase=0 symbol_level=0 v8_symbol_level=0 blink_symbol_level=0
+  # A component build links chrome from many shared libraries (.so, .dll, .dylib), so a change to the
+  # core relinks one of them, not all of Chromium. Off unless asked: Linux's and Windows's package.sh
+  # ship the monolithic chrome and refuse a component tree, and app/build.sh prod refuses a Mac one.
+  [ "$(engine_component)" = 1 ] && echo is_component_build=true
+  return 0
+}
+
+# ENGINE_COMPONENT=1 asks for a component build; unset or 0 is the monolithic one. Only the fast
+# profile may have it: a release engine is never a component build. Prints 1 or 0.
+engine_component() {
+  case ${ENGINE_COMPONENT:-0} in
+  0) echo 0 ;;
+  1)
+    if [ "$(engine_profile)" != fast ]; then
+      echo "engine: ENGINE_COMPONENT=1 needs ENGINE_PROFILE=fast; a release engine is never a component build" >&2
+      return 1
+    fi
+    echo 1
+    ;;
+  *)
+    echo "engine: ENGINE_COMPONENT is '$ENGINE_COMPONENT', which isn't 0 or 1" >&2
+    return 1
+    ;;
+  esac
+}
+
+# Which tool builds the tree whose out directory is the argument: siso, Chromium's ninja-compatible
+# builder, or ninja. ENGINE_SISO=0 says ninja; ENGINE_SISO=1 insists on siso and fails without it; unset
+# takes siso when there is one. siso is ENGINE_SISO_BIN, else `siso` on PATH (CI's engine-runner puts it
+# there; depot_tools' wrapper isn't used, as it fetches from the network), and it needs the tree's own
+# config, build/config/siso/main.star, which out/<name> sits two levels under.
+engine_build_tool() {
+  local bin=${ENGINE_SISO_BIN:-siso} usable=1
+  case ${ENGINE_SISO:-} in
+  0) echo ninja && return 0 ;;
+  '' | 1) ;;
+  *)
+    echo "engine: ENGINE_SISO is '$ENGINE_SISO', which isn't 0 or 1" >&2
+    return 1
+    ;;
+  esac
+  command -v "$bin" >/dev/null 2>&1 || usable=0
+  [ -f "$1/../../build/config/siso/main.star" ] || usable=0
+  if [ "$usable" = 1 ]; then
+    echo siso
+  elif [ "${ENGINE_SISO:-}" = 1 ]; then
+    echo "engine: ENGINE_SISO=1, but there's no $bin on PATH, or no build/config/siso in the tree" >&2
+    return 1
+  else
+    echo ninja
+  fi
+}
+
+# engine_build OUT JOBS TARGET...: builds the targets with engine_build_tool's pick. siso runs
+# -offline, so it only runs commands here and never reaches for Google's remote execution. Both write
+# out/.ninja_log, which the CI summaries read; siso adds its own .siso_* state beside it, which stays
+# in out/ and so in the Mac tree's overlay (tools/engine-mac-tree.sh).
+engine_build() {
+  local out=$1 jobs=$2 tool
+  shift 2
+  tool=$(engine_build_tool "$out") || return 1
+  echo "engine: building with $tool" >&2
+  if [ "$tool" = siso ]; then
+    "${ENGINE_SISO_BIN:-siso}" ninja -C "$out" -offline -j "$jobs" "$@"
+  else
+    ninja -C "$out" -j "$jobs" "$@"
+  fi
 }
 
 # sccache as Chromium's compiler wrapper: on when ILO_SCCACHE=1 (and sccache must exist), or when

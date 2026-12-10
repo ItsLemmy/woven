@@ -118,6 +118,11 @@ jobs:
             tools/engine-push-paths-test.sh
             tools/engine-mac-tree.sh
             tools/engine-mac-tree-test.sh
+            tools/engine-siso.sh
+            tools/engine-build-test.sh
+            engine/tree.sh
+            engine/linux/package.sh
+            engine/windows/cross/package.sh
             tools/engine-mtime-rescue.py
             .github/workflows/engine.yml
             tools/update-order.py
@@ -140,6 +145,7 @@ jobs:
       - run: tools/engine-changes-test.sh
       - run: tools/engine-push-paths-test.sh
       - run: tools/engine-mac-tree-test.sh
+      - run: tools/engine-build-test.sh
       - run: python3 engine/core_syntax_test.py
       - run: tools/update-order-test.sh
       - run: tools/linux-install-test.sh
@@ -1494,7 +1500,7 @@ jobs:
         run: |
           status=0
           shopt -s nullglob
-          for file in app/check.sh app/check/*.sh app/check/*/*.sh .github/sparkle-mac-proof/*.sh .github/scripts/runs.sh .github/scripts/main-check.sh .github/scripts/main-check-test.sh tools/engine-mac-tree.sh tools/engine-mac-tree-test.sh; do
+          for file in app/check.sh app/check/*.sh app/check/*/*.sh .github/sparkle-mac-proof/*.sh .github/scripts/runs.sh .github/scripts/main-check.sh .github/scripts/main-check-test.sh tools/engine-mac-tree.sh tools/engine-mac-tree-test.sh tools/engine-siso.sh tools/engine-build-test.sh; do
             [ "$file" = app/check/git-bash.sh ] && continue
             if [ "$(head -n 1 "$file")" = '#!/bin/bash' ]; then mode=; else mode=--posix; fi
             ~/bash32/bash $mode -n "$file" || { echo "::error file=$file::bash 3.2 can't parse it"; status=1; }
@@ -1502,14 +1508,16 @@ jobs:
               dash -n "$file" || { echo "::error file=$file::Linux's sh, dash, can't parse it"; status=1; }
             fi
           done
-          if grep -nE '^[^#]*(declare -A|local -A|typeset -A|\<mapfile\>|\<readarray\>|\<coproc\>|\$\{[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?(,|\^))' app/check.sh app/check/*.sh app/check/*/*.sh .github/sparkle-mac-proof/*.sh .github/scripts/runs.sh .github/scripts/main-check.sh .github/scripts/main-check-test.sh tools/engine-mac-tree.sh tools/engine-mac-tree-test.sh; then
+          if grep -nE '^[^#]*(declare -A|local -A|typeset -A|\<mapfile\>|\<readarray\>|\<coproc\>|\$\{[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?(,|\^))' app/check.sh app/check/*.sh app/check/*/*.sh .github/sparkle-mac-proof/*.sh .github/scripts/runs.sh .github/scripts/main-check.sh .github/scripts/main-check-test.sh tools/engine-mac-tree.sh tools/engine-mac-tree-test.sh tools/engine-siso.sh tools/engine-build-test.sh; then
             echo "::error::bash 4 features above, which the Mac's bash 3.2 lacks"
             status=1
           fi
           exit $status
 
       - name: The Mac engine tree packs and restores under bash 3.2
-        run: BASH_UNDER_TEST=~/bash32/bash tools/engine-mac-tree-test.sh
+        run: |
+          BASH_UNDER_TEST=~/bash32/bash tools/engine-mac-tree-test.sh
+          BASH_UNDER_TEST=~/bash32/bash tools/engine-build-test.sh
 
       - name: Report main's red runs in one issue per workflow
         run: BASH_UNDER_TEST=~/bash32/bash ~/bash32/bash .github/scripts/main-check-test.sh

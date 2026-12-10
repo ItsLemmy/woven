@@ -21,8 +21,8 @@ jobs=${BUILD_JOBS:-$(($(sysctl -n hw.memsize) / (3 << 30)))}
 case " $* " in
 *" chrome "*)
   cp .deps/src/browser_core/public/browser_core.h "$out/browser_core.h.part"
-  ninja -C "$out" -j "$jobs" "$@"
+  engine_build "$out" "$jobs" "$@"
   mv "$out/browser_core.h.part" "$out/browser_core.h.built"
   ;;
-*) exec ninja -C "$out" -j "$jobs" "$@" ;;
+*) engine_build "$out" "$jobs" "$@" ;;
 esac

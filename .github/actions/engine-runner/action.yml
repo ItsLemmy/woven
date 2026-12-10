@@ -52,6 +52,15 @@ runs:
       env:
         ILO_WIN: ${{ inputs.windows-toolchain-url != '' }}
 
+    - name: siso
+      shell: bash
+      run: |
+        # Chromium's builder, faster than ninja at the same work (engine/tree.sh engine_build). Best effort:
+        # without it the build uses ninja. Set ENGINE_SISO=0 on a job to skip it.
+        if [ "${ENGINE_SISO:-}" != 0 ]; then
+          dir=$(tools/engine-siso.sh linux-amd64 "$ILO_ENGINE_ROOT/siso-bin") && echo "$dir" >> "$GITHUB_PATH" || true
+        fi
+
     - if: env.SCCACHE_BUCKET != ''
       uses: mozilla-actions/sccache-action@v0.0.9
 

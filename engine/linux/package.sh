@@ -9,6 +9,8 @@ fail() {
   exit 1
 }
 
+grep -qx 'is_component_build=true' "$out/args.gn" &&
+  fail "this is a component build (ENGINE_COMPONENT=1), which has chrome's code in shared libraries this package doesn't ship"
 nm=$out/../../third_party/llvm-build/Release+Asserts/bin/llvm-nm
 exports=$("$nm" -D --defined-only "$out/chrome")
 grep -q ' T bc_main$' <<<"$exports" ||

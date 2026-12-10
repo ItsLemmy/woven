@@ -556,6 +556,13 @@ jobs:
           brew install -q ninja go esbuild typescript coreutils uv node >/dev/null
           xcrun metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
 
+      - name: siso
+        run: |
+          # Chromium's builder (engine/tree.sh engine_build); the build uses ninja without it.
+          if [ "${ENGINE_SISO:-}" != 0 ]; then
+            dir=$(tools/engine-siso.sh mac-arm64 "$RUNNER_TEMP/siso-bin") && echo "$dir" >> "$GITHUB_PATH" || true
+          fi
+
       - id: tree
         name: Find the tree
         run: |
