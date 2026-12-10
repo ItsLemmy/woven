@@ -924,7 +924,7 @@ jobs:
           TREE: ${{ inputs.tree }}
         run: |
           name=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$TREE/artifacts" --paginate --jq \
-            '.artifacts[] | select((.expired | not) and (.name | startswith("engine-mac-tree-"))) | .name' | tail -1)
+            '.artifacts[] | select((.expired | not) and (.name | startswith("engine-mac-overlay-"))) | .name' | tail -1)
           [ -n "$name" ] || { echo "::error::Run $TREE has no kept tree: it has expired, or the run kept none."; exit 1; }
           echo "name=$name" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
@@ -941,7 +941,8 @@ jobs:
           repo=${repo#https://github.com/}
           out=$RUNNER_TEMP/out
           mkdir -p "$out"
-          zstd -dc "$RUNNER_TEMP/tree/tree.tar.zst" |
+          # out/ is in the overlay, whole (tools/engine-mac-tree.sh).
+          cat "$RUNNER_TEMP"/tree/overlay.tar.zst.part-* | zstd -dc |
             tar -xf - -C "$out" --strip-components 4 '.deps/src/out/Release/*.dSYM'
           rm -rf "$RUNNER_TEMP/tree"
           curl -fsSL --retry 5 "https://github.com/$repo/releases/download/$ENGINE/Chromium-mac-arm64.tar.xz" |
