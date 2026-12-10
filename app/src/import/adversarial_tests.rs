@@ -806,7 +806,8 @@ fn sqlite_readers_survive_hostile_rows() {
             for since in [
                 now,
                 SystemTime::UNIX_EPOCH,
-                now + Duration::from_secs(1 << 40),
+                now.checked_add(Duration::from_secs(1 << 40))
+                    .unwrap_or(now + Duration::from_secs(1 << 30)),
             ] {
                 let pages = match which {
                     0 => chromium::history(&path, since),
@@ -968,7 +969,11 @@ fn read_profiles_of(file: &[u8], tag: &str) {
         "Preferences",
         "Sessions/Session_13300000000000000",
         "Extensions/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/1.0_0/manifest.json",
-        "Extensions/not-an-id\u{7}/1/manifest.json",
+        if cfg!(windows) {
+            "Extensions/not-an-id!/1/manifest.json"
+        } else {
+            "Extensions/not-an-id\u{7}/1/manifest.json"
+        },
     ] {
         scratch.put(&format!("chrome/{name}"), file);
     }
