@@ -1,6 +1,6 @@
-# The engine and the core: builds on the self-hosted engine runners and the hosted Mac and Windows
-# ones, Chromium's point releases, and the core's unit tests. Never runs on a pull request; pr.yml
-# compiles the core's changes on hosted runners. Each job has a dispatch `job`, a push or a schedule.
+# The engine and the core: builds on free GitHub-hosted runners (or, by a dispatch's `runner=depot`,
+# Depot's), Chromium's point releases, and the core's unit tests. No self-hosted runner. Never runs on a
+# pull request; pr.yml compiles the core's changes on hosted runners. Each job has a dispatch `job`, a push or a schedule.
 name: Engine
 
 on:
@@ -28,6 +28,13 @@ on:
         type: choice
         options: [engine-linux, engine-windows-cross, engine-mac, engine-windows, core-tests, point-release]
         default: engine-linux
+      runner:
+        description: >-
+          github (free hosted runners, the default) or depot (Depot's 32-core Linux and macOS 26 runners,
+          for an urgent incremental rebuild; billed to the Depot plan)
+        type: choice
+        options: [github, depot]
+        default: github
       profile:
         description: >-
           Build profile of the engine jobs (engine/tree.sh): fast skips LTO, PGO and symbols; official is
@@ -62,6 +69,15 @@ env:
     ${{ (inputs.profile == 'official' || inputs.profile == 'fast') && inputs.profile
     || startsWith(github.ref, 'refs/heads/engine-build/batch-') && 'official' || 'fast' }}
   ILO_SCCACHE: ${{ vars.ILO_SCCACHE }}
+  # sccache's S3/R2 bucket, from the secrets SCCACHE_BUCKET, SCCACHE_ENDPOINT (the R2 account's
+  # https://<id>.r2.cloudflarestorage.com), SCCACHE_AWS_ACCESS_KEY_ID and SCCACHE_AWS_SECRET_ACCESS_KEY
+  # (engine/README.md). Without them the build still works, and a cold build on a free runner outruns
+  # its 6 hours: sccache is what lets a re-dispatch carry on where the last one stopped.
+  SCCACHE_BUCKET: ${{ secrets.SCCACHE_BUCKET }}
+  SCCACHE_ENDPOINT: ${{ secrets.SCCACHE_ENDPOINT }}
+  AWS_ACCESS_KEY_ID: ${{ secrets.SCCACHE_AWS_ACCESS_KEY_ID }}
+  AWS_SECRET_ACCESS_KEY: ${{ secrets.SCCACHE_AWS_SECRET_ACCESS_KEY }}
+  SCCACHE_REGION: auto
 
 concurrency:
   group: >-
@@ -93,24 +109,15 @@ jobs:
     concurrency:
       group: core-tests-${{ github.ref }}
       cancel-in-progress: false
-    runs-on: [self-hosted, linux, x64, ilo-engine]
-    timeout-minutes: 240
+    runs-on: ${{ inputs.runner == 'depot' && 'depot-ubuntu-24.04-32' || 'ubuntu-24.04' }}
+    timeout-minutes: ${{ inputs.runner == 'depot' && 240 || 358 }}
     permissions:
       actions: write
       contents: read
     env:
-      BUILD_JOBS: 7
+      BUILD_JOBS: ${{ inputs.runner == 'depot' && 24 || 4 }}
       FILTER: ${{ inputs.filter }}
     steps:
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          ENGINE_YIELD_INPUTS: |
-            job=core-tests
-            filter=${{ inputs.filter }}
-        run: |
-          gh api "repos/$GITHUB_REPOSITORY/contents/tools/engine-yield.sh?ref=$GITHUB_SHA" \
-            -H 'Accept: application/vnd.github.raw' > "$RUNNER_TEMP/engine-yield.sh" || exit 0
-          bash "$RUNNER_TEMP/engine-yield.sh" yield
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -118,33 +125,23 @@ jobs:
         with:
           go-version: '1.26'
           cache: false
+      - uses: ./.github/actions/engine-runner
+        with:
+          depot: ${{ inputs.runner == 'depot' }}
       - name: Prepare
-        id: prepare
-        shell: bash
-        run: |
-          [ -n "${ILO_ENGINE_ROOT:-}" ] || { echo "The runner doesn't set ILO_ENGINE_ROOT."; exit 1; }
-          status=0
-          engine/linux/prepare.sh --kept "$ILO_ENGINE_ROOT/linux" 2>&1 | tee "$RUNNER_TEMP/prepare.log" || status=$?
-          if [ "$status" = 3 ]; then
-            echo "refused=$(sed -n 's/^prepare: //p' "$RUNNER_TEMP/prepare.log" | tail -n 1)" >> "$GITHUB_OUTPUT"
-          fi
-          exit "$status"
+        run: engine/linux/prepare.sh "$ILO_ENGINE_ROOT/linux"
       - name: Test the core
         run: |
           flags=(--test-launcher-summary-output="$RUNNER_TEMP/core-tests.json")
           [ -z "$FILTER" ] || flags+=(--gtest_filter="$FILTER")
-          engine/linux/test.sh "$ILO_ENGINE_ROOT/linux" "${flags[@]}"
+          tools/engine-budget.sh engine/linux/test.sh "$ILO_ENGINE_ROOT/linux" "${flags[@]}"
+      - if: always()
+        name: sccache stats
+        run: . engine/tree.sh && sccache_summary "$ILO_ENGINE_ROOT/linux/src/out/Default/args.gn"
       - name: Summary
         if: ${{ !cancelled() }}
         shell: bash
-        env:
-          REFUSED: ${{ steps.prepare.outputs.refused }}
         run: |
-          if [ -n "$REFUSED" ]; then
-            printf '### Core tests on %s\n\nNot run on the engine tree: %s. Its tests wait for its engine.\n' \
-              "${GITHUB_SHA::12}" "$REFUSED" | tee -a "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
           if [ ! -f "$RUNNER_TEMP/core-tests.json" ]; then
             printf '### Core tests on %s\n\nNo results: the run stopped before the tests did, in the log above.\n' \
               "${GITHUB_SHA::12}" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -192,21 +189,14 @@ jobs:
     concurrency:
       group: engine-linux-${{ github.event_name == 'schedule' && 'night' || github.ref }}
       cancel-in-progress: false
-    runs-on: [self-hosted, linux, x64, ilo-engine]
-    timeout-minutes: 1440
+    runs-on: ${{ inputs.runner == 'depot' && 'depot-ubuntu-24.04-32' || 'ubuntu-24.04' }}
+    timeout-minutes: ${{ inputs.runner == 'depot' && 1440 || 358 }}
     permissions:
       actions: write
       contents: read
     env:
-      BUILD_JOBS: 7
+      BUILD_JOBS: ${{ inputs.runner == 'depot' && 24 || 4 }}
     steps:
-      - if: ${{ !startsWith(github.ref, 'refs/heads/engine-build/batch-') }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh api "repos/$GITHUB_REPOSITORY/contents/tools/engine-yield.sh?ref=$GITHUB_SHA" \
-            -H 'Accept: application/vnd.github.raw' > "$RUNNER_TEMP/engine-yield.sh" || exit 0
-          ENGINE_YIELD_INPUTS=job=engine-linux bash "$RUNNER_TEMP/engine-yield.sh" yield
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -222,16 +212,12 @@ jobs:
             echo "::error::No ENGINE_RELEASE_TOKEN secret: a fine-grained token with Contents read and write on $(git config -f engine/prebuilt.ini prebuilt.repository) alone, which the engine is released in."
             exit 1
           }
+      - uses: ./.github/actions/engine-runner
+        with:
+          depot: ${{ inputs.runner == 'depot' }}
       - name: Prepare
-        run: |
-          [ -n "${ILO_ENGINE_ROOT:-}" ] || { echo "The runner doesn't set ILO_ENGINE_ROOT."; exit 1; }
-          engine/linux/prepare.sh "$ILO_ENGINE_ROOT/linux"
+        run: engine/linux/prepare.sh "$ILO_ENGINE_ROOT/linux"
       - name: Build
-        env:
-          SCCACHE_BUCKET: ${{ secrets.SCCACHE_BUCKET }}
-          SCCACHE_ENDPOINT: ${{ secrets.SCCACHE_ENDPOINT }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.SCCACHE_AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.SCCACHE_AWS_SECRET_ACCESS_KEY }}
         run: |
           peak=$RUNNER_TEMP/link-peak
           echo 0 >"$peak"
@@ -242,7 +228,7 @@ jobs:
             done
           ) &
           trap 'kill $!' EXIT
-          engine/linux/build.sh "$ILO_ENGINE_ROOT/linux"
+          tools/engine-budget.sh engine/linux/build.sh "$ILO_ENGINE_ROOT/linux"
           link=$(awk -F'\t' '$4 == "chrome" { ms = $2 - $1 } END { print int(ms / 1000) }' \
             "$ILO_ENGINE_ROOT/linux/src/out/Default/.ninja_log")
           gb=$(awk '{ printf "%.1f", $1 / 1048576 }' "$peak")
@@ -251,7 +237,7 @@ jobs:
         name: sccache stats
         run: . engine/tree.sh && sccache_summary "$ILO_ENGINE_ROOT/linux/src/out/Default/args.gn"
       - name: Test the core
-        run: engine/linux/test.sh "$ILO_ENGINE_ROOT/linux"
+        run: tools/engine-budget.sh engine/linux/test.sh "$ILO_ENGINE_ROOT/linux"
       - id: core
         continue-on-error: true
         run: |
@@ -350,21 +336,14 @@ jobs:
         ilo-engine-windows${{ github.event_name == 'schedule' && '-night'
         || startsWith(github.ref, 'refs/heads/engine-build/batch-') && '-release' || '' }}
       cancel-in-progress: false
-    runs-on: [self-hosted, linux, x64, ilo-engine, ilo-engine-windows]
-    timeout-minutes: 1440
+    runs-on: ${{ inputs.runner == 'depot' && 'depot-ubuntu-24.04-32' || 'ubuntu-24.04' }}
+    timeout-minutes: ${{ inputs.runner == 'depot' && 1440 || 358 }}
     permissions:
       actions: write
       contents: read
     env:
-      BUILD_JOBS: 7
+      BUILD_JOBS: ${{ inputs.runner == 'depot' && 24 || 4 }}
     steps:
-      - if: ${{ !startsWith(github.ref, 'refs/heads/engine-build/batch-') }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh api "repos/$GITHUB_REPOSITORY/contents/tools/engine-yield.sh?ref=$GITHUB_SHA" \
-            -H 'Accept: application/vnd.github.raw' > "$RUNNER_TEMP/engine-yield.sh" || exit 0
-          ENGINE_YIELD_INPUTS=job=engine-windows-cross bash "$RUNNER_TEMP/engine-yield.sh" yield
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -380,17 +359,21 @@ jobs:
             echo "::error::No ENGINE_RELEASE_TOKEN secret: a fine-grained token with Contents read and write on $(git config -f engine/prebuilt.ini prebuilt.repository) alone, which the engine is released in."
             exit 1
           }
-      - name: Prepare
-        run: |
-          [ -n "${ILO_ENGINE_ROOT:-}" ] || { echo "The runner doesn't set ILO_ENGINE_ROOT."; exit 1; }
-          ILO_WIN_TOOLCHAIN=$ILO_ENGINE_ROOT/windows-toolchain \
-            engine/windows/cross/prepare.sh "$ILO_ENGINE_ROOT/windows"
-      - name: Build
+      - name: Check the Windows toolchain
         env:
-          SCCACHE_BUCKET: ${{ secrets.SCCACHE_BUCKET }}
-          SCCACHE_ENDPOINT: ${{ secrets.SCCACHE_ENDPOINT }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.SCCACHE_AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.SCCACHE_AWS_SECRET_ACCESS_KEY }}
+          ILO_WIN_TOOLCHAIN_URL: ${{ secrets.ILO_WIN_TOOLCHAIN_URL }}
+        run: |
+          [ -n "$ILO_WIN_TOOLCHAIN_URL" ] || {
+            echo "::error::No ILO_WIN_TOOLCHAIN_URL secret: a private URL of the Windows toolchain's <hash>.zip (engine/README.md, Windows), which can't be redistributed, so it isn't in the repository."
+            exit 1
+          }
+      - uses: ./.github/actions/engine-runner
+        with:
+          depot: ${{ inputs.runner == 'depot' }}
+          windows-toolchain-url: ${{ secrets.ILO_WIN_TOOLCHAIN_URL }}
+      - name: Prepare
+        run: engine/windows/cross/prepare.sh "$ILO_ENGINE_ROOT/windows"
+      - name: Build
         run: |
           peak=$RUNNER_TEMP/link-peak
           echo 0 >"$peak"
@@ -401,7 +384,7 @@ jobs:
             done
           ) &
           trap 'kill $!' EXIT
-          engine/windows/cross/build.sh "$ILO_ENGINE_ROOT/windows"
+          tools/engine-budget.sh engine/windows/cross/build.sh "$ILO_ENGINE_ROOT/windows"
           link=$(awk -F'\t' '$4 == "chrome.dll" { ms = $2 - $1 } END { print int(ms / 1000) }' \
             "$ILO_ENGINE_ROOT/windows/src/out/Default/.ninja_log")
           gb=$(awk '{ printf "%.1f", $1 / 1048576 }' "$peak")
@@ -446,7 +429,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/core"
           (cd "$ILO_ENGINE_ROOT/windows" && python3 -I "$GITHUB_WORKSPACE/engine/core_syntax.py" pack \
-            src "$RUNNER_TEMP/core/core-syntax.tar.zst" out/Default "$ILO_ENGINE_ROOT/windows-toolchain")
+            src "$RUNNER_TEMP/core/core-syntax.tar.zst" out/Default "$ILO_WIN_TOOLCHAIN")
           echo "name=engine-windows-core-$(git config -f engine/pins.ini chromium.version)" >> "$GITHUB_OUTPUT"
       - if: steps.core.outcome == 'success'
         continue-on-error: true
@@ -516,7 +499,7 @@ jobs:
   mac-build-1:
     needs: mac-tree
     if: ${{ !inputs.find-only }}
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner == 'depot' && 'depot-macos-26' || 'macos-26' }}
     timeout-minutes: 358
     permissions:
       contents: read
@@ -538,11 +521,14 @@ jobs:
 
       - name: Free disk
         run: |
-          sudo rm -rf "$ANDROID_HOME"
+          [ -z "${ANDROID_HOME:-}" ] || sudo rm -rf "$ANDROID_HOME"
+          # Keep the Xcode the runner selected (the Chromium's SDK, 26.5, is what the image carries), or the newest.
+          keep=$(xcode-select -p | sed 's#/Contents/Developer/*$##')
+          [ -d "$keep" ] || keep=$(ls -d /Applications/Xcode_*.app | sort -V | tail -n 1)
           for x in /Applications/Xcode_*.app; do
-            [ "$(readlink -f "$x")" = "$(readlink -f /Applications/Xcode_26.5.app)" ] || sudo rm -rf "$x"
+            [ "$(readlink -f "$x")" = "$(readlink -f "$keep")" ] || sudo rm -rf "$x"
           done
-          sudo xcode-select --switch /Applications/Xcode_26.5.app
+          sudo xcode-select --switch "$keep"
           xcrun simctl delete all || true
           sudo rm -rf ~/Library/Developer/CoreSimulator/Caches || true
           sudo mdutil -a -i off || true
@@ -589,11 +575,7 @@ jobs:
         name: Build
         env:
           NINJA_STATUS: '[%f/%t] '
-          BUILD_JOBS: '4'
-          SCCACHE_BUCKET: ${{ secrets.SCCACHE_BUCKET }}
-          SCCACHE_ENDPOINT: ${{ secrets.SCCACHE_ENDPOINT }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.SCCACHE_AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.SCCACHE_AWS_SECRET_ACCESS_KEY }}
+          BUILD_JOBS: ${{ inputs.runner == 'depot' && 7 || 4 }}
         run: |
           engine/setup.sh update
           log=$RUNNER_TEMP/ninja.log
@@ -684,7 +666,7 @@ jobs:
   mac-build-2:
     needs: mac-build-1
     if: needs.mac-build-1.outputs.finished != 'true'
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner == 'depot' && 'depot-macos-26' || 'macos-26' }}
     timeout-minutes: 358
     permissions: { contents: read, actions: read }
     env: { STAGE: 2 }
@@ -695,7 +677,7 @@ jobs:
   mac-build-3:
     needs: mac-build-2
     if: needs.mac-build-2.outputs.finished != 'true'
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner == 'depot' && 'depot-macos-26' || 'macos-26' }}
     timeout-minutes: 358
     permissions: { contents: read, actions: read }
     env: { STAGE: 3 }
@@ -706,7 +688,7 @@ jobs:
   mac-build-4:
     needs: mac-build-3
     if: needs.mac-build-3.outputs.finished != 'true'
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner == 'depot' && 'depot-macos-26' || 'macos-26' }}
     timeout-minutes: 358
     permissions: { contents: read, actions: read }
     env: { STAGE: 4 }
@@ -717,7 +699,7 @@ jobs:
   mac-build-5:
     needs: mac-build-4
     if: needs.mac-build-4.outputs.finished != 'true'
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner == 'depot' && 'depot-macos-26' || 'macos-26' }}
     timeout-minutes: 358
     permissions: { contents: read, actions: read }
     env: { STAGE: 5 }
@@ -728,7 +710,7 @@ jobs:
   mac-build-6:
     needs: mac-build-5
     if: needs.mac-build-5.outputs.finished != 'true'
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner == 'depot' && 'depot-macos-26' || 'macos-26' }}
     timeout-minutes: 358
     permissions: { contents: read, actions: read }
     env: { STAGE: 6 }
@@ -739,7 +721,7 @@ jobs:
   mac-build-7:
     needs: mac-build-6
     if: needs.mac-build-6.outputs.finished != 'true'
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner == 'depot' && 'depot-macos-26' || 'macos-26' }}
     timeout-minutes: 358
     permissions: { contents: read, actions: read }
     env: { STAGE: 7 }
@@ -750,7 +732,7 @@ jobs:
   mac-build-8:
     needs: mac-build-7
     if: needs.mac-build-7.outputs.finished != 'true'
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner == 'depot' && 'depot-macos-26' || 'macos-26' }}
     timeout-minutes: 358
     permissions: { contents: read, actions: read }
     env: { STAGE: 8 }
